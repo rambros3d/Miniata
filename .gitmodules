@@ -1,3 +1,6 @@
 [submodule "references/microspora_simplefoc_firmware"]
 	path = references/microspora_simplefoc_firmware
 	url = https://github.com/simplefoc/microspora_simplefoc_firmware
+[submodule "katapult"]
+	path = katapult
+	url = https://github.com/Arksine/katapult
