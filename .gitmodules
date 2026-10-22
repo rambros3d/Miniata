@@ -1,0 +1,3 @@
+[submodule "references/microspora_simplefoc_firmware"]
+	path = references/microspora_simplefoc_firmware
+	url = https://github.com/simplefoc/microspora_simplefoc_firmware

@@ -1,0 +1,37 @@
+{
+  "build": {
+    "arduino": {
+      "variant_h": "variant_generic.h"
+    },
+    "core": "stm32",
+    "cpu": "cortex-m33",
+    "extra_flags": "-DSTM32H5 -DSTM32H5xx -DSTM32H503xx -DARDUINO_GENERIC_H503KBUX",
+    "f_cpu": "250000000L",
+    "flash_offset": "0x2000",
+    "mcu": "stm32h503kbu6",
+    "product_line": "STM32H503xx",
+    "variant": "STM32H5xx/H503KBU"
+  },
+  "debug": {
+    "jlink_device": "STM32H503KB",
+    "openocd_target": "stm32h5x",
+    "svd_path": "STM32H503.svd"
+  },
+  "frameworks": [
+    "arduino"
+  ],
+  "name": "STM32H503KBU6 (Miniata)",
+  "upload": {
+    "maximum_ram_size": 32768,
+    "maximum_size": 122880,
+    "offset_address": "0x08002000",
+    "protocol": "stlink",
+    "protocols": [
+      "stlink",
+      "jlink",
+      "cmsis-dap"
+    ]
+  },
+  "url": "https://www.st.com/en/microcontrollers-microprocessors/stm32h503kb.html",
+  "vendor": "ST"
+}
