@@ -42,8 +42,8 @@ bool flashConfigSave(const FlashConfigData &cfg_in) {
 
   FLASH_EraseInitTypeDef erase;
   erase.TypeErase = FLASH_TYPEERASE_SECTORS;
-  erase.Banks = FLASH_BANK_1;
-  erase.Sector = FLASH_CONFIG_SECTOR_NUM;
+  erase.Banks = FLASH_BANK_2;
+  erase.Sector = FLASH_SECTOR_7; // Sector 7 of Bank 2 is 0x0801E000 (top 8 KB)
   erase.NbSectors = 1;
 
   uint32_t sector_error = 0;
@@ -84,8 +84,8 @@ bool flashConfigErase() {
 
   FLASH_EraseInitTypeDef erase;
   erase.TypeErase = FLASH_TYPEERASE_SECTORS;
-  erase.Banks = FLASH_BANK_1;
-  erase.Sector = FLASH_CONFIG_SECTOR_NUM;
+  erase.Banks = FLASH_BANK_2;
+  erase.Sector = FLASH_SECTOR_7; // Sector 7 of Bank 2 is 0x0801E000 (top 8 KB)
   erase.NbSectors = 1;
 
   uint32_t sector_error = 0;

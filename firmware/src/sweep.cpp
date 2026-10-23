@@ -17,6 +17,9 @@
 */
 
 #include "Arduino.h"
+
+#if !defined(MINIATA_MOTOR_APP)
+
 #include "common/foc_utils.h" // _2PI
 #include "sweep.h"
 
@@ -218,3 +221,5 @@ void runEncoderSweep(HardwareSerial &log) {
     log.println("supported by this data; investigate other corruption sources");
   }
 }
+
+#endif // !MINIATA_MOTOR_APP

@@ -40,7 +40,7 @@ void ControlTable::initDefaults() {
   data.pos_kp         = 12.0f; // Outer position Kp
   data.pos_ki         = 0.0f;  // Outer position Ki
   data.pos_kd         = 0.05f; // Outer position Kd
-  data.limit_voltage  = 0.18f; // Clamped <= 0.35V for USB power safety
+  data.limit_voltage  = 0.30f; // Clamped <= 0.35V for USB power safety (300mV gives ~200mA coil current)
   data.zero_offset    = 0.0f;
 
   data.system_cmd     = CMD_NONE;

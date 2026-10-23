@@ -18,7 +18,6 @@
 extern SPIClass SPI_2;
 extern MagneticSensorMT6701SSI motEnc;  // motor-shaft encoder   (CS = ENC_CS1)
 extern MagneticSensorMT6701SSI outEnc;  // output-shaft encoder  (CS = ENC_CS2)
-extern HardwareSerial BenchLog;         // TX-only debug UART
 
 // PB15 back to GPIO output holding the SLEEP level. Call after init() + first
 // transactions, and again after any settings change (spi_init re-muxes MOSI).

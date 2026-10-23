@@ -1,10 +1,31 @@
 #include "comm_uart.h"
 #include "control_table.h"
+#include "bootloader_trap.h"
+#include "enc_bus.h"
+#include <SimpleFOC.h>
+#include "uart.h"
+#include <stddef.h>
 #include <string.h>
 #include <stdlib.h>
 
-// DevSerial is declared in motor_app.cpp or comm_uart.cpp
-extern HardwareSerial DevSerial;
+extern BLDCMotor motor;
+extern BLDCDriver6PWM driver;
+
+// Serial is defined by the Arduino core and aliased to DevSerial in comm_uart.h
+
+static void emergency_rx_callback(serial_t *obj) {
+  unsigned char c;
+  if (uart_getc(obj, &c) == 0) {
+    if (c == 0xF0) {
+      enter_bootloader_emergency();
+    }
+    rx_buffer_index_t i = (unsigned int)(obj->rx_head + 1) % SERIAL_RX_BUFFER_SIZE;
+    if (i != obj->rx_tail) {
+      obj->rx_buff[obj->rx_head] = c;
+      obj->rx_head = i;
+    }
+  }
+}
 
 static char rxBuf[64];
 static uint8_t rxIdx = 0;
@@ -14,10 +35,24 @@ static uint32_t last_telemetry_ms = 0;
 
 static float parse_float_token(const char*& s) {
   while (*s == ' ') s++;
-  char* end;
-  float val = strtof(s, &end);
-  s = end;
-  return val;
+  float val = 0.0f;
+  bool neg = false;
+  if (*s == '-') { neg = true; s++; }
+  else if (*s == '+') { s++; }
+  while (*s >= '0' && *s <= '9') {
+    val = val * 10.0f + (*s - '0');
+    s++;
+  }
+  if (*s == '.') {
+    s++;
+    float d = 10.0f;
+    while (*s >= '0' && *s <= '9') {
+      val += (float)(*s - '0') / d;
+      d *= 10.0f;
+      s++;
+    }
+  }
+  return neg ? -val : val;
 }
 
 static void handleCommand(char* cmd) {
@@ -73,6 +108,64 @@ static void handleCommand(char* cmd) {
   if (strcmp(cmd, "erase_config") == 0) {
     controlTable.data.system_cmd = CMD_ERASE_CONFIG;
     DevSerial.println("ok: config erase requested");
+    return;
+  }
+
+  if (strcmp(cmd, "test") == 0) {
+    DevSerial.println("Starting electrical step test (0.30V)...");
+    digitalWrite(DRV_SLEEP, HIGH);
+    driver.enable();
+    for (int i = 0; i <= 20; i++) {
+      float angle = _2PI * i / 20.0f;
+      motor.setPhaseVoltage(0.30f, 0, angle);
+      delay(50);
+      motEnc.update();
+      DevSerial.print("step "); DevSerial.print(i);
+      DevSerial.print(" ang="); DevSerial.print(angle, 2);
+      DevSerial.print(" mot="); DevSerial.print(motEnc.getMechanicalAngle(), 4);
+      DevSerial.print(" CCR1="); DevSerial.print(TIM1->CCR1);
+      DevSerial.print(" CCR2="); DevSerial.print(TIM1->CCR2);
+      DevSerial.print(" CCR3="); DevSerial.println(TIM1->CCR3);
+    }
+    motor.setPhaseVoltage(0, 0, 0);
+    driver.disable();
+    DevSerial.println("Test complete.");
+    return;
+  }
+
+  if (strncmp(cmd, "open", 4) == 0) {
+    const char* p = cmd + 4;
+    float vel = parse_float_token(p);
+    if (fabsf(vel) < 0.01f) vel = 5.0f;
+    float v_lim = controlTable.data.limit_voltage;
+    if (v_lim > 0.35f) v_lim = 0.35f;
+    DevSerial.print("Starting open-loop spin: vel=");
+    DevSerial.print(vel);
+    DevSerial.print(" rad/s, V=");
+    DevSerial.print(v_lim);
+    DevSerial.println("V (2.0s duration)...");
+    digitalWrite(DRV_SLEEP, HIGH);
+    driver.enable();
+    uint32_t t0 = millis();
+    float elec_angle = 0.0f;
+    uint32_t last_loop = micros();
+    while (millis() - t0 < 2000) {
+      uint32_t now = micros();
+      float dt = (now - last_loop) * 1e-6f;
+      last_loop = now;
+      if (dt > 0.01f) dt = 0.001f;
+      elec_angle += vel * 6.0f * dt; // 6 pole pairs
+      motor.setPhaseVoltage(v_lim, 0, elec_angle);
+      delayMicroseconds(500);
+    }
+    motor.setPhaseVoltage(0, 0, 0);
+    driver.disable();
+    motEnc.update();
+    outEnc.update();
+    DevSerial.print("Complete. motEnc: ");
+    DevSerial.print(motEnc.getMechanicalAngle(), 4);
+    DevSerial.print(" | outEnc: ");
+    DevSerial.println(outEnc.getMechanicalAngle(), 4);
     return;
   }
 
@@ -226,7 +319,16 @@ static void handleCommand(char* cmd) {
 }
 
 void commUartInit() {
-  DevSerial.begin(250000);
+  Serial.setRx(PB7_ALT1);
+  Serial.setTx(PB6_ALT1);
+  Serial.begin(250000);
+
+  UART_HandleTypeDef *huart = Serial.getHandle();
+  if (huart) {
+    serial_t *sobj = (serial_t *)((char *)huart - offsetof(serial_t, handle));
+    uart_attach_rx_callback(sobj, emergency_rx_callback);
+  }
+
   rxIdx = 0;
   last_telemetry_ms = millis();
 }

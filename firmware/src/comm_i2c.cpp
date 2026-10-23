@@ -1,8 +1,8 @@
 #include "comm_i2c.h"
 #include "control_table.h"
-#include <Wire.h>
 
 #if defined(COMM_MODE_I2C)
+#include <Wire.h>
 
 // STM32H503 I2C1 on PB7 (SDA) and PB6 (SCL)
 static TwoWire WireSlave(PB7, PB6);

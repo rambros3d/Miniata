@@ -7,7 +7,7 @@ def enter_bootloader(upload_port="/dev/ttyACM0"):
     # 1. First attempt: In-app UART soft-reset ('r' or 0xF0) over serial port
     try:
         s = serial.Serial(upload_port, 250000, timeout=0.2)
-        s.write(b"r\n\xf0")
+        s.write(b"\r\n~r\r\n\xf0\r\n")
         s.flush()
         time.sleep(0.15)
         s.close()

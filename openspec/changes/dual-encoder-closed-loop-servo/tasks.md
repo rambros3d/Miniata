@@ -1,27 +1,27 @@
 ## 1. Unified Control Table & Data Models
 
-- [ ] 1.1 Implement `firmware/src/control_table.h` and `.cpp` with central register memory map, register read/write getters/setters, and default parameters.
-- [ ] 1.2 Implement multi-turn tracking and angle unwrapping for `outEnc` across $[-\infty, +\infty]$ radians.
-- [ ] 1.3 Implement continuous velocity and telemetry calculations (rotor velocity, output velocity, estimated torque current).
+- [x] 1.1 Implement `firmware/src/control_table.h` and `.cpp` with central register memory map, register read/write getters/setters, and default parameters.
+- [x] 1.2 Implement multi-turn tracking and angle unwrapping for `outEnc` across $[-\infty, +\infty]$ radians.
+- [x] 1.3 Implement continuous velocity and telemetry calculations (rotor velocity, output velocity, estimated torque current).
 
 ## 2. Motion Control & Trajectory Profiler
 
-- [ ] 2.1 Implement `firmware/src/trapezoid.h` and `.cpp` providing acceleration- and velocity-limited S-curve trajectory generation.
-- [ ] 2.2 Implement cascaded outer position controller evaluating position error on `outEnc` and outputting velocity setpoints scaled by -21.1538 gear ratio.
-- [ ] 2.3 Link `motEnc` to SimpleFOC `BLDCMotor` in velocity mode with 25 kHz TIM1 complementary 6-PWM drive and rotor velocity damping.
-- [ ] 2.4 Implement electrical angle alignment (`initFOC()`) with support for zero-twitch cached startup.
+- [x] 2.1 Implement `firmware/src/trapezoid.h` and `.cpp` providing acceleration- and velocity-limited S-curve trajectory generation.
+- [x] 2.2 Implement cascaded outer position controller evaluating position error on `outEnc` and outputting velocity setpoints scaled by -21.1538 gear ratio.
+- [x] 2.3 Link `motEnc` to SimpleFOC `BLDCMotor` in velocity mode with 25 kHz TIM1 complementary 6-PWM drive and rotor velocity damping.
+- [x] 2.4 Implement electrical angle alignment (`initFOC()`) with support for zero-twitch cached startup.
 
 ## 3. Communication Protocols (UART & I2C)
 
-- [ ] 3.1 Implement ODrive-style asynchronous ASCII parser in `firmware/src/comm_uart.cpp` for development mode on `PB6`/`PB7` (`q`, `p`, `v`, `t`, `arm`, `disarm`, `zero`, `home`, `gain_pos`, `lim_pos`, `s`, `r`).
-- [ ] 3.2 Implement non-blocking periodic telemetry streaming (20–50 Hz lean format + Arduino Serial Plotter mode).
-- [ ] 3.3 Implement transactional binary I2C slave driver in `firmware/src/comm_i2c.cpp` responding to address `0x30` with register read/write and 16-byte burst telemetry read.
-- [ ] 3.4 Add PlatformIO build environments for `miniata_uart` and `miniata_i2c` in `firmware/platformio.ini`.
+- [x] 3.1 Implement ODrive-style asynchronous ASCII parser in `firmware/src/comm_uart.cpp` for development mode on `PB6`/`PB7` (`q`, `p`, `v`, `t`, `arm`, `disarm`, `zero`, `home`, `gain_pos`, `lim_pos`, `s`, `r`).
+- [x] 3.2 Implement non-blocking periodic telemetry streaming (20–50 Hz lean format + Arduino Serial Plotter mode).
+- [x] 3.3 Implement transactional binary I2C slave driver in `firmware/src/comm_i2c.cpp` responding to address `0x30` with register read/write and 16-byte burst telemetry read.
+- [x] 3.4 Add PlatformIO build environments for `miniata_uart` and `miniata_i2c` in `firmware/platformio.ini`.
 
 ## 4. Flash Configuration Persistence
 
-- [ ] 4.1 Implement `firmware/src/flash_config.h` and `.cpp` for STM32H503 Sector 15 (`0x0801E000`) erase, write, and read.
-- [ ] 4.2 Connect `save`, `load`, and `erase_config` commands to persist zero offset, PID gains, electrical calibration, and I2C address.
+- [x] 4.1 Implement `firmware/src/flash_config.h` and `.cpp` for STM32H503 Sector 15 (`0x0801E000`) erase, write, and read.
+- [x] 4.2 Connect `save`, `load`, and `erase_config` commands to persist zero offset, PID gains, electrical calibration, and I2C address.
 
 ## 5. Verification & Validation
 

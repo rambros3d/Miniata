@@ -17,15 +17,11 @@
 #include "flash_config.h"
 #include "comm_uart.h"
 #include "comm_i2c.h"
+#include "bootloader_trap.h"
 
 #define MOT_POLE_PAIRS 6         // 1104 4300KV BLDC (9N12P = 6 pole pairs)
 #define PSU_VOLTAGE 5.0f         // USB 5V rail
-#define ALIGN_VOLTAGE 0.20f      // Safe electrical alignment voltage (<= 200 mA)
-
-#if !defined(COMM_MODE_I2C)
-// Development serial interface on PB7 (RX) and PB6 (TX) (USART1 @ 250000 baud)
-HardwareSerial DevSerial(PB7_ALT1, PB6_ALT1);
-#endif
+#define ALIGN_VOLTAGE 0.30f      // Safe electrical alignment voltage (<= 200 mA, tested in open-loop)
 
 // SimpleFOC BLDCMotor and 6-PWM driver instances
 BLDCMotor motor = BLDCMotor(MOT_POLE_PAIRS);
@@ -60,8 +56,16 @@ static void syncControlTableToConfig(FlashConfigData& cfg) {
 }
 
 void setup() {
+  bootloaderTrapInit();
+
   pinMode(LED_BUILTIN, OUTPUT);
-  digitalWrite(LED_BUILTIN, LOW);
+  // Startup signature: 3 quick blinks to visually verify clean boot
+  for (int b = 0; b < 3; b++) {
+    digitalWrite(LED_BUILTIN, HIGH);
+    delay(40);
+    digitalWrite(LED_BUILTIN, LOW);
+    delay(40);
+  }
 
 #if !defined(COMM_MODE_I2C)
   commUartInit();
@@ -74,6 +78,13 @@ void setup() {
 
   // 1. Initialize dual MT6701 SSI encoders on SPI2
   encBusInit();
+  motEnc.update();
+  outEnc.update();
+#if !defined(COMM_MODE_I2C)
+  DevSerial.print("Initial motEnc: "); DevSerial.print(motEnc.getMechanicalAngle(), 3);
+  DevSerial.print(" rad | outEnc: "); DevSerial.print(outEnc.getMechanicalAngle(), 3);
+  DevSerial.println(" rad");
+#endif
 
   // 2. Load persistent configuration from Flash Sector 15
   flashLoaded = flashConfigLoad(flashConfig);
@@ -95,16 +106,17 @@ void setup() {
   // 4. Configure DRV8311H 6-PWM driver
   driver.voltage_power_supply = PSU_VOLTAGE;
   driver.voltage_limit = controlTable.data.limit_voltage;
-  driver.dead_zone = 0.05f; // ~100ns dead time
+  driver.dead_zone = 0.003f; // ~120ns dead time (safe for DRV8311H internal 50ns)
   driver.pwm_frequency = 25000; // 25 kHz TIM1 complementary 6-PWM drive
   if (!driver.init()) {
 #if !defined(COMM_MODE_I2C)
     DevSerial.println("ERROR: Driver 6-PWM initialization failed!");
 #endif
-    while (1) {
-      digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
-      delay(100);
-    }
+    digitalWrite(DRV_SLEEP, LOW);
+  } else {
+#if !defined(COMM_MODE_I2C)
+    DevSerial.println("Driver 6-PWM initialized successfully.");
+#endif
   }
 
   // 5. Configure SimpleFOC Motor in velocity mode with motEnc rotor feedback
@@ -128,21 +140,31 @@ void setup() {
     DevSerial.print(" dir=");
     DevSerial.println(flashConfig.sensor_direction);
 #endif
-    motor.initFOC(flashConfig.zero_electric_angle, (Direction)flashConfig.sensor_direction);
+    motor.sensor_direction = (Direction)flashConfig.sensor_direction;
+    motor.zero_electric_angle = flashConfig.zero_electric_angle;
+    driver.enable();
+    motor.initFOC();
+    driver.disable();
     controlTable.data.calibrated = 1;
   } else {
 #if !defined(COMM_MODE_I2C)
     DevSerial.println("Running electrical alignment (initFOC @ 0.20V)...");
 #endif
+    digitalWrite(DRV_SLEEP, HIGH);
+    driver.enable();
     motor.initFOC();
-    controlTable.data.calibrated = 1;
+    driver.disable();
     flashConfig.zero_electric_angle = motor.zero_electric_angle;
     flashConfig.sensor_direction = (int8_t)motor.sensor_direction;
-    flashConfig.calibrated = 1;
+    flashConfig.calibrated = (motor.zero_electric_angle > -1000.0f) ? 1 : 0;
+    controlTable.data.calibrated = flashConfig.calibrated;
     syncControlTableToConfig(flashConfig);
-    flashConfigSave(flashConfig);
 #if !defined(COMM_MODE_I2C)
-    DevSerial.println("Alignment completed and cached to Flash.");
+    DevSerial.print("Alignment completed: zero_ang=");
+    DevSerial.print(motor.zero_electric_angle, 4);
+    DevSerial.print(" dir=");
+    DevSerial.println((int)motor.sensor_direction);
+    DevSerial.println("Type 'save' to store calibration to Flash.");
 #endif
   }
 
@@ -164,6 +186,8 @@ void setup() {
 }
 
 void loop() {
+  bootloaderTrapFeedWatchdog();
+
   uint32_t now_ms = millis();
   uint32_t now_us = micros();
 
@@ -182,13 +206,25 @@ void loop() {
     motEnc.update();
 
     controlTable.updateOutEncoder(outEnc.getMechanicalAngle(), now_us);
-    controlTable.updateMotorTelemetry(motor.shaft_angle, motor.shaft_velocity, motor.voltage.q);
+    controlTable.updateMotorTelemetry(motEnc.getMechanicalAngle(), motor.shaft_velocity, motor.voltage.q);
 
     // Keep voltage limits synced & safe
     float v_lim = controlTable.data.limit_voltage;
     if (v_lim > 0.35f) v_lim = 0.35f;
     motor.voltage_limit = v_lim;
     driver.voltage_limit = v_lim;
+
+    // Diagnostic print of TIM1 PWM registers once per second
+    static uint32_t last_diag_ms = 0;
+    if (now_ms - last_diag_ms >= 1000) {
+      last_diag_ms = now_ms;
+      DevSerial.print("[DIAG] TIM1 BDTR=0x"); DevSerial.print(TIM1->BDTR, HEX);
+      DevSerial.print(" CCER=0x"); DevSerial.print(TIM1->CCER, HEX);
+      DevSerial.print(" CCR1="); DevSerial.print(TIM1->CCR1);
+      DevSerial.print(" CCR2="); DevSerial.print(TIM1->CCR2);
+      DevSerial.print(" CCR3="); DevSerial.print(TIM1->CCR3);
+      DevSerial.print(" ARR="); DevSerial.println(TIM1->ARR);
+    }
 
     if (controlTable.data.arm_state == 0) {
       // Disarmed state: motor disabled and driver sleep asserted

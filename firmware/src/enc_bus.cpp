@@ -25,8 +25,6 @@
 // never disturb SLEEP (design D4 / risk R10).
 #define DRV_SLEEP_LEVEL LOW
 
-HardwareSerial BenchLog(LOG_TX); // TX-only: (PinName rxtx) ctor -> RX=NC
-
 SPIClass SPI_2(ENC_NC, ENC_SDO, ENC_CLK);
 
 // Both MT6701 instances share SPI_2 (SCK/SDO common, no wired MOSI). CS pins are
@@ -50,7 +48,7 @@ void encBusInit() {
   pinMode(DRV_SLEEP, OUTPUT);
   digitalWrite(DRV_SLEEP, DRV_SLEEP_LEVEL); // motor driver asleep during bring-up
 
-  BenchLog.begin(250000);
+  // BenchLog.begin(250000); // Do not double-init UART on PB4 to avoid clock conflict with DevSerial
 
   motEnc.init(&SPI_2);
   outEnc.init(&SPI_2);
