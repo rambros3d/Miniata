@@ -51,23 +51,29 @@ This document records persistent hardware configurations, developer workflows, a
 
 ## 2. DRV8311H 3-Phase Gate Driver & Motor Control
 
-- **Driver Architecture**: DRV8311HRRWR in 6x PWM hardware mode.
+- **Driver Architecture**: DRV8311HRRWR in **3x PWM hardware mode** (`MODE` pin floating/Hi-Z).
+- **Control Principle in 3x PWM Mode**:
+  - `INH_x` controls output state: `1` = High, `0` = Low (when enabled).
+  - `INL_x` acts as active-high bridge enable: `1` = Half-bridge active, `0` = Half-bridge Hi-Z.
+  - Driver class: Use `BLDCDriver3PWM(INH_A, INH_B, INH_C, INL_A, INL_B, INL_C)`.
 - **Enable / Sleep Control**:
-  - `DRV_SLEEP` on **`PB15`**.
-  - Drive `HIGH` to wake up the charge pump and gate drives. Drive `LOW` for high-impedance safe state.
-- **Timer & PWM Pin Mapping (TIM1 Complementary)**:
-  - Phase A High-Side: `INH_A` = **`PB5`** (`TIM1_CH3`, AF1)
-  - Phase A Low-Side:  `INL_A` = **`PB1_ALT1`** (`TIM1_CH3N`, AF1) — **CRITICAL**: Default `PB1` maps to `TIM1_CH1` (AF14); `PB1_ALT1` must be specified to select `TIM1_CH3N`.
-  - Phase B High-Side: `INH_B` = **`PA9`** (`TIM1_CH2`, AF1)
-  - Phase B Low-Side:  `INL_B` = **`PB0`** (`TIM1_CH2N`, AF1)
-  - Phase C High-Side: `INH_C` = **`PA8`** (`TIM1_CH1`, AF1)
-  - Phase C Low-Side:  `INL_C` = **`PA7`** (`TIM1_CH1N`, AF1)
-- **USB Power & Current Safety (Open-Loop Testing)**:
-  - Connected motor: **1104 4300KV drone motor** (typically 9N12P = **6 pole pairs**).
-  - Internal winding resistance is very low ($\approx 0.3\,\Omega\text{--}0.7\,\Omega$).
-  - When powered via USB (5V rail, 1A max capacity), coil current MUST be restricted to **$\le 200\text{ mA}$**.
-  - **Voltage limit rule**: To maintain $I \le 200\text{ mA}$, set `voltage_limit` strictly between **`0.15V` and `0.20V`** ($V = I \times R \approx 0.2\text{A} \times 0.5\,\Omega = 0.1\text{V}$). Setting higher voltages (e.g. > 0.5V) will cause excessive current and brown out USB power.
-  - Keep open-loop velocity conservative (e.g. 5 to 10 rad/s).
+  - `DRV_SLEEP` on **`PB15`** (`nSLEEP`).
+  - Drive `HIGH` to wake up the charge pump and gate drives. Drive `LOW` for low-power sleep.
+  - Also serves as dummy SPI2 MOSI during encoder bus init, then re-muxed to GPIO.
+- **Timer & PWM Pin Mapping (3x PWM on TIM1 + GPIO Enables)**:
+  - Phase A: PWM `INH_A` = **`PB5`** (`TIM1_CH3`, AF1) | Enable `INL_A` = **`PB1`** (GPIO Output)
+  - Phase B: PWM `INH_B` = **`PA9`** (`TIM1_CH2`, AF1) | Enable `INL_B` = **`PB0`** (GPIO Output)
+  - Phase C: PWM `INH_C` = **`PA8`** (`TIM1_CH1`, AF1) | Enable `INL_C` = **`PA7`** (GPIO Output)
+- **Power & Current Safety**:
+  - Connected motor: **1104 4300KV drone motor**, **12N14P = 7 pole pairs** (12 stator slots, 14 rotor magnets).
+    - Measured on the bench: one electrical turn advances the rotor by $\Delta\theta_m \approx 0.8904$ rad, so $PP = 2\pi / 0.8904 = 7.06$. The `pp` command re-measures this; `pole_pairs` is persisted in Sector 15.
+    - Earlier documentation said 6 pole pairs — that is wrong and must not be reintroduced. It matters twice: it scales the electrical frequency ($f_{elec} = \omega_{rotor} \cdot PP / 2\pi$) and it sets the commutation ceiling.
+  - Internal winding resistance is very low ($\approx 0.50\,\Omega\text{--}0.60\,\Omega$ phase). Stationary current is simply $I = V/R$, so the voltage limit is a current limit in disguise. The DRV8311's overcurrent comparator trips cycle-by-cycle at $\approx 3.2\text{ A}$ — a stationary command above roughly 1.6 V sits on that rail, whines audibly, and delivers almost no torque.
+  - **Stationary envelope depends on the power source**, and the two regimes must not be conflated:
+    - **USB 5V (1 A port budget)**: coil current MUST stay under **$\le 1\text{ A}$** total, i.e. `voltage_limit` $\le 0.4\text{ V}$–$0.5\text{ V}$ stationary. Sustained motion above ~20 rad/s output is not feasible.
+    - **External 5V battery**: `voltage_limit` $\le 0.8\text{ V}$–$1.0\text{ V}$ stationary ($\approx 1.6\text{ A}$–$2.0\text{ A}$, safely below OCP) for breakaway torque and stiction.
+    - **Only while the rotor is turning** may the voltage rise toward the full 5.0 V rail, because back-EMF opposes it: $V_{ceiling} \approx 1.0 + |\omega_{rotor}| / 450$ (450 rad/s per volt = 4300 RPM/V), clamped at 5.0 V. That formula exhausts the rail at about 85 rad/s output; any velocity above that needs more than 5 V, not more current.
+  - The closed-loop velocity ceiling is characterized in the **external-battery** regime (`openspec/changes/characterize-closed-loop-ceiling`). Results from a USB-powered run are not comparable — the port's 1 A budget saturates long before the motor does.
 
 ---
 

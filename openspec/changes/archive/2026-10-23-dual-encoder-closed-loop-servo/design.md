@@ -1,6 +1,6 @@
 ## Context
 
-Miniata integrates an STM32H503KBU6 MCU, a DRV8311H 3-phase gate driver (6x PWM hardware mode on TIM1), an 1104 4300KV BLDC motor, a 21.15:1 reduction gearbox, and dual 14-bit MT6701 absolute magnetic encoders over a shared SPI2 SSI bus (`motEnc` on motor rotor SS1, `outEnc` on output horn SS2). 
+Miniata integrates an STM32H503KBU6 MCU, a DRV8311H 3-phase gate driver (3-PWM hardware mode: MODE floating/Hi-Z, INL_x as separate GPIO bridge enables on PB1/PB0/PA7), an 1104 4300KV BLDC motor, a 21.15:1 reduction gearbox, and dual 14-bit MT6701 absolute magnetic encoders over a shared SPI2 SSI bus (`motEnc` on motor rotor SS1, `outEnc` on output horn SS2). 
 
 While open-loop velocity drive has been verified over UART, it suffers from cogging stall and synchronous pull-in slip under gearbox friction when current is restricted to $\le 200\text{ mA}$ on USB power. SimpleFOC natively provides FOC commutation and motor-level velocity/angle control, but assumes a single sensor. This design establishes a dual-encoder cascaded architecture, a trapezoidal motion profile generator, a unified Control Table, and dual communication endpoints (UART for development, I2C/I3C for production).
 
@@ -44,4 +44,4 @@ While open-loop velocity drive has been verified over UART, it suffers from cogg
 
 - **[Risk 1: Startup Twitch during Electrical Alignment]** $\rightarrow$ SimpleFOC `initFOC()` applies DC voltage to align rotor zero. Mitigation: Once measured, save `zero_electric_angle` and `direction` to flash using `save`; subsequent boots load calibration instantly without twitching.
 - **[Risk 2: Protocol Desync with Bootloader]** $\rightarrow$ Flashing an I2C application when UART Katapult is installed locks out communication. Mitigation: Enforce strict build flags (`-D COMM_MODE=UART` vs `-D COMM_MODE=I2C`) aligned with [`AGENTS.md`](file:///home/sun/Filelink/PCBs/Miniata/AGENTS.md).
-- **[Risk 3: USB Overcurrent Brownout]** $\rightarrow$ Excessive position error could demand high motor voltage. Mitigation: Hard clamp $V_q \le 0.35\text{ V}$ in software.
+- **[Risk 3: USB Overcurrent Brownout / Over-Clamped Voltage]** $\rightarrow$ USB rail must stay $\le 200\text{ mA}$ ($V_q \le 0.35\text{ V}$). Current `control_table.cpp` clamps `limit_voltage` to $1.0\text{ V}$ unconditionally, which is over-clamped for battery-mode testing ($\le 4.5\text{ V}$ permitted per `AGENTS.md`). The clamp logic needs correction.

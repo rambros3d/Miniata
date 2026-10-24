@@ -58,10 +58,7 @@ hardware complementary outputs with dead-time insertion.
 
 ### Notes and caveats
 
-- **DRV8311H straps.** `MODE` selects 6x vs 3x PWM (board routes `INLx`, so 6x is
-  expected), `GAIN` selects 0.25 / 0.5 / 1 / 2 V/A current-sense gain, and `SLEW`
-  sets the output slew rate. These are resistor straps — values must come from the
-  schematic.
+- **DRV8311H straps.** The hardware variant DRV8311HRRWR is configured in **3x PWM Mode** (`MODE` pin floating/Hi-Z). In 3x PWM Mode, `INH_x` drives the phase outputs, and `INL_x` operates as active-high bridge enable (`EN_x`). `GAIN` configures current-sense gain, and `SLEW` sets the output slew rate.
 - **`nFAULT` is absent from `PINOUT.md`.** If it is not routed, driver faults are
   invisible to the MCU and must be inferred from current/position behaviour.
 - **No VM (supply voltage) sense is listed.** The firmware may need a fixed
@@ -90,7 +87,7 @@ The firmware therefore uses a two-layer approach:
 │   motion control types                      │
 ├─────────────────────────────────────────────┤
 │ Miniata hardware layer (this project)       │
-│   TIM1 6-PWM + dead-time                    │
+│   TIM1 3-PWM + GPIO bridge enables          │
 │   MT6701 SSI driver (2 devices, 1 bus)      │
 │   ADC1 current-sense + BEMF sampling        │
 │   I2C target register protocol              │
@@ -200,7 +197,7 @@ details, sweep method and criteria, failure ladder) are tracked in
 
 - [ ] LED blink, confirm LED polarity
 - [ ] Read both MT6701 encoders over the shared SPI2 bus
-- [ ] Verify TIM1 6-PWM outputs (scope / low voltage)
+- [x] Verify TIM1 3-PWM outputs and DRV8311H bridge enables
 - [ ] Read the three current-sense channels and the BEMF divider
 - [ ] Confirm DRV8311H `SLEEP` enables the outputs
 

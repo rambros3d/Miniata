@@ -20,6 +20,7 @@
 */
 
 #include "enc_bus.h"
+#include "control_table.h"
 
 // DRV8311H stays asleep until the motor app enables it; SPI init windows must
 // never disturb SLEEP (design D4 / risk R10).
@@ -41,7 +42,7 @@ MagneticSensorMT6701SSI outEnc(ENC_CS2, SPISettings(ENC_SHIP_CLOCK, MT6701_BITOR
 
 void restoreSleepPin() {
   pinMode(ENC_NC, OUTPUT);
-  digitalWrite(ENC_NC, DRV_SLEEP_LEVEL);
+  digitalWrite(ENC_NC, (controlTable.data.arm_state == 1) ? HIGH : LOW);
 }
 
 void encBusInit() {

@@ -40,7 +40,7 @@ void ControlTable::initDefaults() {
   data.pos_kp         = 12.0f; // Outer position Kp
   data.pos_ki         = 0.0f;  // Outer position Ki
   data.pos_kd         = 0.05f; // Outer position Kd
-  data.limit_voltage  = 0.30f; // Clamped <= 0.35V for USB power safety (300mV gives ~200mA coil current)
+  data.limit_voltage  = 5.00f; // 5.0V for full voltage range
   data.zero_offset    = 0.0f;
 
   data.system_cmd     = CMD_NONE;
@@ -60,11 +60,11 @@ bool ControlTable::writeRegister(uint8_t reg, const void* src, uint8_t len) {
     return false;
   }
 
-  // Safety clamping for voltage limit
+  // Safety clamping for voltage limit (4.5V max on 5V battery)
   if (reg <= REG_LIMIT_VOLTAGE && (reg + len) >= (REG_LIMIT_VOLTAGE + 4)) {
     float req_volt;
     memcpy(&req_volt, (const uint8_t*)src + (REG_LIMIT_VOLTAGE - reg), 4);
-    if (req_volt > 0.35f) req_volt = 0.35f;
+    if (req_volt > 4.5f) req_volt = 4.5f;
     if (req_volt < 0.0f) req_volt = 0.0f;
     // Copy all data, then enforce limit
     memcpy(rawData() + reg, src, len);

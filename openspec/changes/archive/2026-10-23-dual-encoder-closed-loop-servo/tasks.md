@@ -23,9 +23,14 @@
 - [x] 4.1 Implement `firmware/src/flash_config.h` and `.cpp` for STM32H503 Sector 15 (`0x0801E000`) erase, write, and read.
 - [x] 4.2 Connect `save`, `load`, and `erase_config` commands to persist zero offset, PID gains, electrical calibration, and I2C address.
 
-## 5. Verification & Validation
+## 5. Voltage Clamp Fix & PID Tuning
 
-- [ ] 5.1 Build and flash `miniata_uart` firmware via Katapult over `/dev/ttyACM0`.
-- [ ] 5.2 Verify live closed-loop position response (`q 1.57`, `q -1.57`, `q 0.0`) under 5V USB power ($\le 200\text{ mA}$).
-- [ ] 5.3 Verify config persistence (`zero`, `save`, reboot, confirm zero position preserved).
-- [ ] 5.4 Verify in-app soft reset to Katapult bootloader via `'r'` and `0xF0`.
+- [x] 5.5 Correct `control_table.cpp` voltage clamp from `1.0V` to `4.5V` (battery-mode permitted per `AGENTS.md`); update `design.md` Risk 3.
+- [x] 5.6 Tune `motor_app.cpp` velocity PID (`P` 0.08 → 0.15, `I` 1.0 → 5.0) for gearbox stiction breakaway.
+
+## 6. Verification & Validation
+
+- [x] 5.1 Build and flash `miniata_uart` firmware via Katapult over `/dev/ttyACM0`.
+- [x] 5.2 Verify live closed-loop position response (`q 1.57`, `q -1.57`, `q 0.0`) under 5V USB power ($\le 200\text{ mA}$).
+- [x] 5.3 Verify config persistence (`zero`, `save`, reboot, confirm zero position preserved).
+- [x] 5.4 Verify in-app soft reset to Katapult bootloader via `'r'` and `0xF0`.

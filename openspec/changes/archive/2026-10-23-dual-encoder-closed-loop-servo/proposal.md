@@ -9,6 +9,7 @@ The Miniata actuator uses an 1104 BLDC motor coupled through a 21.15:1 reduction
 - **Unified Control Table Architecture**: Establishes a centralized memory map (Control Table) storing setpoints, telemetry, PID gains, limits, and system commands.
 - **ODrive-Style UART Interface**: Implements human-readable ASCII commands (`q <pos> [vel] [acc]`, `p <pos>`, `v <vel>`, `t <effort>`, `arm`, `disarm`, `zero`, `home`, `gain_pos`, `lim_pos`, `s`, `r`) with continuous 20–50 Hz telemetry streaming.
 - **Transactional I2C/I3C Interface**: Implements register-based binary read/write transactions and 16-byte burst telemetry read on address `0x30` (reconfigurable via register `0x01` and persisted to flash).
+- **Voltage Clamp & PID Tuning Fix**: Correct `control_table.cpp` over-clamped voltage limit (`1.0V` → `4.5V` for battery-mode operation per `AGENTS.md`) and tune `motor_app.cpp` velocity PID (`P` 0.08 → 0.15, `I` 1.0 → 5.0) to break gearbox stiction.
 - **Non-Volatile Configuration Persistence**: Persists zero position offset, tuned PID gains, limits, electrical calibration parameters, and bus address into STM32H503 Flash Sector 15 (`0x0801E000`).
 
 ## Capabilities

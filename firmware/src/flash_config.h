@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define FLASH_CONFIG_MAGIC       0x4D494E49 // 'MINI'
-#define FLASH_CONFIG_VERSION     1
+#define FLASH_CONFIG_VERSION     2
 #define FLASH_CONFIG_SECTOR_ADDR 0x0801E000 // STM32H503 Sector 15 (8 KB)
 #define FLASH_CONFIG_SECTOR_NUM  15
 

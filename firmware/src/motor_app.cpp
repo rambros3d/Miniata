@@ -19,17 +19,23 @@
 #include "comm_i2c.h"
 #include "bootloader_trap.h"
 
-#define MOT_POLE_PAIRS 6         // 1104 4300KV BLDC (9N12P = 6 pole pairs)
-#define PSU_VOLTAGE 5.0f         // USB 5V rail
-#define ALIGN_VOLTAGE 0.30f      // Safe electrical alignment voltage (<= 200 mA, tested in open-loop)
+#define MOT_POLE_PAIRS 7         // 1104 4300KV BLDC (12N14P = 7 pole pairs)
+#define PSU_VOLTAGE 5.0f         // USB / Battery 5V rail
+#define ALIGN_VOLTAGE 0.80f      // Electrical alignment voltage (12N14P safe current ~1.6A, avoids OCP tripping)
 
-// SimpleFOC BLDCMotor and 6-PWM driver instances
+// SimpleFOC BLDCMotor and 3-PWM driver instances
 BLDCMotor motor = BLDCMotor(MOT_POLE_PAIRS);
-BLDCDriver6PWM driver = BLDCDriver6PWM(INH_A, INL_A, INH_B, INL_B, INH_C, INL_C);
+BLDCDriver3PWM driver = BLDCDriver3PWM(INH_A, INH_B, INH_C, INL_A, INL_B, INL_C);
 
-static TrapezoidTrajectory trapezoid;
-static FlashConfigData flashConfig;
+TrapezoidTrajectory trapezoid;
+FlashConfigData flashConfig;
 static bool flashLoaded = false;
+static float prev_mot_angle = 0.0f;      // full-turn rotor angle at last outer tick
+
+// Superloop iteration counter: read by the telemetry emitter (comm_uart) to
+// derive the loop rate in Hz, which bounds the achievable electrical frequency.
+// Deliberately counts the loop whose rate matters, including telemetry TX time.
+uint32_t g_loopIterations = 0;
 
 static void syncConfigToControlTable(const FlashConfigData& cfg) {
   controlTable.data.zero_offset   = cfg.zero_offset;
@@ -43,7 +49,7 @@ static void syncConfigToControlTable(const FlashConfigData& cfg) {
   controlTable.data.calibrated    = cfg.calibrated;
 }
 
-static void syncControlTableToConfig(FlashConfigData& cfg) {
+void syncControlTableToConfig(FlashConfigData& cfg) {
   cfg.zero_offset   = controlTable.data.zero_offset;
   cfg.pos_kp        = controlTable.data.pos_kp;
   cfg.pos_ki        = controlTable.data.pos_ki;
@@ -103,31 +109,33 @@ void setup() {
   pinMode(DRV_SLEEP, OUTPUT);
   digitalWrite(DRV_SLEEP, HIGH);
 
-  // 4. Configure DRV8311H 6-PWM driver
+  // 4. Configure DRV8311H 3-PWM driver
   driver.voltage_power_supply = PSU_VOLTAGE;
-  driver.voltage_limit = controlTable.data.limit_voltage;
-  driver.dead_zone = 0.003f; // ~120ns dead time (safe for DRV8311H internal 50ns)
-  driver.pwm_frequency = 25000; // 25 kHz TIM1 complementary 6-PWM drive
+  driver.voltage_limit = PSU_VOLTAGE;
+  driver.pwm_frequency = 25000; // 25 kHz TIM1 3-PWM drive
   if (!driver.init()) {
 #if !defined(COMM_MODE_I2C)
-    DevSerial.println("ERROR: Driver 6-PWM initialization failed!");
+    DevSerial.println("ERROR: Driver 3-PWM initialization failed!");
 #endif
     digitalWrite(DRV_SLEEP, LOW);
   } else {
 #if !defined(COMM_MODE_I2C)
-    DevSerial.println("Driver 6-PWM initialized successfully.");
+    DevSerial.println("Driver 3-PWM initialized successfully.");
 #endif
   }
 
-  // 5. Configure SimpleFOC Motor in velocity mode with motEnc rotor feedback
+  // 5. Configure SimpleFOC Motor in voltage mode with motEnc rotor feedback
   motor.linkDriver(&driver);
   motor.linkSensor(&motEnc);
-  motor.voltage_limit = controlTable.data.limit_voltage;
-  motor.voltage_sensor_align = ALIGN_VOLTAGE; // Strictly clamped to <= 0.20V to protect USB rail
+  motor.voltage_limit = 1.5f;    // Safe startup limit (no stationary OCP trip)
+  driver.voltage_limit = 5.0f;
+  motor.voltage_sensor_align = ALIGN_VOLTAGE;
   motor.controller = MotionControlType::velocity;
+  motor.torque_controller = TorqueControlType::voltage;
   motor.PID_velocity.P = 0.08f;
-  motor.PID_velocity.I = 1.0f;
+  motor.PID_velocity.I = 2.0f;
   motor.PID_velocity.D = 0.0f;
+  motor.PID_velocity.limit = 1.5f; // Clamped to avoid stationary OCP trip
   motor.PID_velocity.output_ramp = 100.0f;
   motor.LPF_velocity.Tf = 0.005f;
   motor.init();
@@ -171,6 +179,7 @@ void setup() {
   // 7. Initial encoder readings and trajectory planner setup
   outEnc.update();
   motEnc.update();
+  prev_mot_angle = motEnc.getAngle();
   controlTable.updateOutEncoder(outEnc.getMechanicalAngle(), micros());
   trapezoid.init(controlTable.getUnwrappedOutAngle(), controlTable.data.vel_max, controlTable.data.acc_max);
   controlTable.data.target_pos = controlTable.getUnwrappedOutAngle();
@@ -186,6 +195,7 @@ void setup() {
 }
 
 void loop() {
+  g_loopIterations++;
   bootloaderTrapFeedWatchdog();
 
   uint32_t now_ms = millis();
@@ -205,43 +215,44 @@ void loop() {
     outEnc.update();
     motEnc.update();
 
+    // Rotor velocity by full-turn angle differencing: independent of the PID's
+    // velocity LPF, so characterization does not report filter lag as
+    // deceleration near the ceiling. The full-turn getter is wrap-safe where a
+    // mechanical-angle delta is not (~2.5 rad per tick at 1200 rad/s rotor).
+    float mot_angle = motEnc.getAngle();
+    float mot_vel = (mot_angle - prev_mot_angle) / dt;
+    prev_mot_angle = mot_angle;
+
     controlTable.updateOutEncoder(outEnc.getMechanicalAngle(), now_us);
-    controlTable.updateMotorTelemetry(motEnc.getMechanicalAngle(), motor.shaft_velocity, motor.voltage.q);
+    controlTable.updateMotorTelemetry(motEnc.getMechanicalAngle(), mot_vel, motor.voltage.q);
 
-    // Keep voltage limits synced & safe
-    float v_lim = controlTable.data.limit_voltage;
-    if (v_lim > 0.35f) v_lim = 0.35f;
-    motor.voltage_limit = v_lim;
-    driver.voltage_limit = v_lim;
+    // Dynamic limit synchronization
+    motor.voltage_limit = controlTable.data.limit_voltage;
+    motor.PID_velocity.limit = controlTable.data.limit_voltage;
+    driver.voltage_limit = PSU_VOLTAGE;
 
-    // Diagnostic print of TIM1 PWM registers once per second
-    static uint32_t last_diag_ms = 0;
-    if (now_ms - last_diag_ms >= 1000) {
-      last_diag_ms = now_ms;
-      DevSerial.print("[DIAG] TIM1 BDTR=0x"); DevSerial.print(TIM1->BDTR, HEX);
-      DevSerial.print(" CCER=0x"); DevSerial.print(TIM1->CCER, HEX);
-      DevSerial.print(" CCR1="); DevSerial.print(TIM1->CCR1);
-      DevSerial.print(" CCR2="); DevSerial.print(TIM1->CCR2);
-      DevSerial.print(" CCR3="); DevSerial.print(TIM1->CCR3);
-      DevSerial.print(" ARR="); DevSerial.println(TIM1->ARR);
+    static uint8_t last_arm_state = 0xFF;
+    if (controlTable.data.arm_state != last_arm_state) {
+      last_arm_state = controlTable.data.arm_state;
+      if (controlTable.data.arm_state == 0) {
+        digitalWrite(DRV_SLEEP, LOW);
+        motor.disable();
+        trapezoid.reset(controlTable.getUnwrappedOutAngle(), 0.0f);
+      } else {
+        digitalWrite(DRV_SLEEP, HIGH);
+        motor.enable();
+      }
     }
 
     if (controlTable.data.arm_state == 0) {
-      // Disarmed state: motor disabled and driver sleep asserted
-      digitalWrite(DRV_SLEEP, LOW);
-      motor.disable();
-      trapezoid.reset(controlTable.getUnwrappedOutAngle(), 0.0f);
       motor.move(0.0f);
     } else {
-      // Armed state
-      digitalWrite(DRV_SLEEP, HIGH);
-      motor.enable();
-
       float target_mot_vel = 0.0f;
       float present_out = controlTable.getUnwrappedOutAngle();
 
       switch (controlTable.data.control_mode) {
         case MODE_TRAP_POS: {
+          motor.controller = MotionControlType::velocity;
           trapezoid.setLimits(controlTable.data.vel_max, controlTable.data.acc_max);
           trapezoid.setTarget(controlTable.data.target_pos);
           trapezoid.update(dt);
@@ -255,13 +266,14 @@ void loop() {
           if (v_cmd > controlTable.data.vel_max) v_cmd = controlTable.data.vel_max;
           if (v_cmd < -controlTable.data.vel_max) v_cmd = -controlTable.data.vel_max;
 
-          // Map output velocity to motor rotor velocity via inverted gear ratio (-21.1538)
+          // Output shaft to motor rotor kinematic inversion (-21.1538)
           target_mot_vel = -MINIATA_GEAR_RATIO * v_cmd;
           motor.move(target_mot_vel);
           break;
         }
 
         case MODE_DIRECT_POS: {
+          motor.controller = MotionControlType::velocity;
           float p_err = controlTable.data.target_pos - present_out;
           float v_cmd = controlTable.data.pos_kp * p_err - controlTable.data.pos_kd * controlTable.data.present_out_vel;
           if (v_cmd > controlTable.data.vel_max) v_cmd = controlTable.data.vel_max;
@@ -273,18 +285,21 @@ void loop() {
         }
 
         case MODE_VELOCITY: {
+          motor.controller = MotionControlType::velocity;
           target_mot_vel = -MINIATA_GEAR_RATIO * controlTable.data.target_vel;
           motor.move(target_mot_vel);
           break;
         }
 
         case MODE_TORQUE: {
+          motor.controller = MotionControlType::torque;
           motor.move(controlTable.data.target_effort);
           break;
         }
 
         case MODE_IDLE:
         default: {
+          motor.controller = MotionControlType::velocity;
           motor.move(0.0f);
           break;
         }

@@ -1,7 +1,7 @@
 # Miniata Pinout & Hardware Mapping
 
 - **MCU**: STM32H503KBU6 (Cortex-M33 @ 250 MHz, UFQFPN-32)
-- **Motor Driver**: DRV8311HRRWR (6x PWM hardware mode)
+- **Motor Driver**: DRV8311HRRWR (**3x PWM hardware mode**; `MODE` pin Hi-Z)
 - **Position Sensors**: 2 × MT6701QT (14-bit absolute, shared SSI bus)
 - **Gear Reduction Ratio**: **21.1538461 : 1** ($\frac{275}{13}$)
 
@@ -30,17 +30,22 @@
 
 ---
 
-## 3. Motor Driver (DRV8311HRRWR)
+## 3. Motor Driver (DRV8311HRRWR in 3x PWM Mode)
 
-| Signal | MCU Pin | Timer / Channel | Function |
+In 3x PWM Mode (`MODE` pin floating / Hi-Z), each half-bridge is driven by one PWM input (`INH_x`) while the corresponding `INL_x` pin serves as the active-high bridge enable (`EN_x`):
+- `INL_x = 0`: Half-bridge output is Hi-Z (disabled)
+- `INL_x = 1, INH_x = 0`: Half-bridge output is LOW (L)
+- `INL_x = 1, INH_x = 1`: Half-bridge output is HIGH (H)
+
+| Signal | MCU Pin | Function / Alternate Function | DRV8311 Role |
 |---|---|---|---|
-| `INH_A` | **PB5** | TIM1_CH3 | Phase A High-Side PWM |
-| `INL_A` | **PB1** | TIM1_CH3N | Phase A Low-Side PWM |
-| `INH_B` | **PA9** | TIM1_CH2 | Phase B High-Side PWM |
-| `INL_B` | **PB0** | TIM1_CH2N | Phase B Low-Side PWM |
-| `INH_C` | **PA8** | TIM1_CH1 | Phase C High-Side PWM |
-| `INL_C` | **PA7** | TIM1_CH1N | Phase C Low-Side PWM |
-| `SLEEP` | **PB15** | GPIO Output | Driver enable (Drive HIGH to enable, LOW for sleep; also acts as dummy MOSI during SPI2 init) |
+| `INH_A` | **PB5** | `TIM1_CH3` (AF1) | Phase A PWM Input |
+| `INL_A` | **PB1** | GPIO Output | Phase A Bridge Enable (`EN_A`, active HIGH) |
+| `INH_B` | **PA9** | `TIM1_CH2` (AF1) | Phase B PWM Input |
+| `INL_B` | **PB0** | GPIO Output | Phase B Bridge Enable (`EN_B`, active HIGH) |
+| `INH_C` | **PA8** | `TIM1_CH1` (AF1) | Phase C PWM Input |
+| `INL_C` | **PA7** | GPIO Output | Phase C Bridge Enable (`EN_C`, active HIGH) |
+| `SLEEP` | **PB15** | GPIO Output | Global Driver Sleep (`nSLEEP`: drive HIGH to wake up, LOW to sleep; dummy MOSI during SPI2 init) |
 
 ---
 
