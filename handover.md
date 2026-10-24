@@ -32,6 +32,7 @@ The Miniata board is an ultra-compact robotic actuator integrating motor control
   - Output horn encoder: MT6701 SSI (`CS2` = `PC15`).
   - Common lines: `ENC_CLK` = `PA12`, `ENC_SDO` = `PA15`, `ENC_NC` = `PB15` (dummy MOSI).
   - Mode: SPI Mode 1 @ 15.6 MHz, 24-bit frame with 6-bit CRC.
+    - **Caveat:** 15.6 MHz works well enough in practice that closed-loop FOC runs CRC-clean, but it has never been formally validated. `firmware/src/enc_bus.h` still labels `ENC_SHIP_CLOCK` a placeholder, and the acceptance-sweep table in `hardware/ENCODER_BRINGUP.md` is still empty (tasks 4.1–4.4 of `add-mt6701-dual-sensor-ssi`). If encoder faults ever appear at speed, run the sweep before blaming the motor.
 - **Host Communication:**
   - `USART1` on `PB6` (TX) / `PB7` (RX) @ 250,000 baud (enumerated as `/dev/ttyACM0`).
 
