@@ -127,23 +127,35 @@ Connect via `/dev/ttyACM0` at 250,000 baud. All commands are newline-terminated 
 The user explicitly selected:
 > **"(Recommended) Run automated velocity ramp test (0 to 60 rad/s) with dynamic back-EMF voltage ceiling"**
 
-### Test Script Implementation Guideline
-Write a Python runner (e.g. `firmware/scripts/test_velocity_ramp.py`):
-1. **Initialize & Check Telemetry:**
-   - Open `/dev/ttyACM0` at 250,000 baud.
-   - Send `arm\n`, verify `arm:1` in telemetry.
-   - Set safe starting limit: `lim_volt 1.20\n`.
-2. **Velocity Ramp with Back-EMF Compensation:**
-   - Ramp output velocity $v_{\text{target}}$ from $2.0\text{ rad/s}$ up to $60.0\text{ rad/s}$ in steps of $+2.0\text{ rad/s}$ (holding each step for 150 ms).
-   - At each step, update the voltage ceiling dynamically to allow back-EMF headroom without tripping stall OCP:
-     $$V_{\text{ceiling}} = \min\left(5.0,\, 1.0 + \frac{21.15 \cdot |v_{\text{target}}|}{450.0}\right)$$
-     Send `lim_volt <V_ceiling>\n` followed by `v <v_target>\n`.
-3. **Data Recording:**
-   - Log `present_out_pos`, `present_out_vel`, `iq` (effort), and `mot_pos`.
-   - Record the empirical maximum velocity where motor velocity saturates or reaches maximum speed.
-4. **Position Mode Verification:**
-   - Test Direct Position steps (`p 0.0`, `p 1.57`, `p 3.14`, `p -1.57`).
-   - Test Trapezoidal profile (`q 3.14 15.0 50.0`).
-5. **Always Disarm at End of Script:**
-   - Execute `s.write(b'v 0.0\r\nt 0.0\r\ndisarm\r\n')`.
-   - Verify `arm:0` before closing serial port.
+### Test Script
+
+The runner already exists — do not write a new one. Use
+`firmware/scripts/characterize_closed_loop.py`, which is exercised without
+hardware by `python3 fake_miniata_pty.py --self-test` (pty-hosted fake firmware;
+asserts ceiling gating, sample counts, saturation detection, direction
+assertions, and the final `arm:0`).
+
+```bash
+cd firmware/scripts
+python3 characterize_closed_loop.py --report run1.json
+python3 characterize_closed_loop.py --stages velocity      # one stage only
+```
+
+What it does:
+1. **Initialize & check telemetry:** opens `/dev/ttyACM0` at 250,000 baud, enables
+   key:value telemetry, arms, and parses `pos`, `vel`, `iq`, `mot`, `mvel`, `arm`, `lhz`.
+2. **Velocity ramp with back-EMF compensation:** $5.0 \to 100.0\text{ rad/s}$ in
+   $5.0\text{ rad/s}$ steps, `--dwell 1.0` s per step (20 samples at 20 Hz telemetry).
+   Before each step it sets the ceiling
+   $$V_{\text{ceiling}} = \min\left(5.0,\, 1.0 + \frac{21.1538 \cdot |v|}{450.0}\right)$$
+   and asserts that measured motion keeps the commanded sign — a reversed
+   kinematic sign aborts the run instead of reporting a healthy ceiling.
+3. **Data recording:** every sample goes into a timestamped JSON report (written
+   by default; `--no-report` to skip). The reported ceiling carries rotor rad/s,
+   electrical Hz at 7 pole pairs, the loop rate, and the inferred limiting
+   mechanism (commutation / rail / torque-load), plus a caveat when supply sag
+   cannot be excluded (this board has no VBUS sense).
+4. **Position mode verification:** direct `p` steps and trapezoidal `q` moves,
+   reporting settled position and residual error.
+5. **Always disarms:** `v 0.0`, `t 0.0`, `disarm`, then confirms `arm:0`; an
+   unconfirmed disarm exits non-zero and says so.

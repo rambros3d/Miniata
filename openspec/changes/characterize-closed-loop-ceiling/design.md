@@ -4,7 +4,7 @@
 
 Three measured facts constrain this change:
 
-1. **Flash is nearly exhausted.** The current `miniata_uart` build is 56,832 B against Katapult's 57,344 B single-bank ceiling — 512 B free. `sweep.cpp` and `main.cpp` already compile out under `MINIATA_MOTOR_APP`, so the only reclaimable code in the motor image is the 1 Hz `[DIAG]` register dump in `motor_app.cpp`.
+1. **Flash is nearly exhausted.** Before this change the `miniata_uart` build was 56,832 B against Katapult's 57,344 B single-bank ceiling — 512 B free. Retiring `[DIAG]` and adding the loop-rate field lands at 56,344 B (1,000 B free). `sweep.cpp` and `main.cpp` already compile out under `MINIATA_MOTOR_APP`, so the only reclaimable code in the motor image is the 1 Hz `[DIAG]` register dump in `motor_app.cpp`.
 2. **Two different hardware walls sit at the same speed range.** Back-EMF is *not* the binding constraint on 5 V: at 100 rad/s output (2,115 rad/s rotor) the motor needs 4.70 V of BEMF, reachable inside a 5.0 V rail. Commutation is the constraint: 7 pole pairs at 100 rad/s output implies 2,356 Hz electrical, i.e. 10.6 PWM periods per electrical cycle at 25 kHz and a required sensor-sampled FOC rate of ≥23 kHz. The superloop rate is unknown and unmeasured today.
 3. **The host runner cannot resolve the answer** because it samples at 20 Hz while holding 150 ms per step.
 
@@ -57,18 +57,26 @@ Telemetry parsing moves from the `plotter` CSV line to the key:value line, becau
 
 ### 5. Torque stage doubles as the go/no-go gate
 
-Run as specified: `lim_volt 4.5`, then `t 0.5 … t 4.0` in 0.5 V steps, 1.2 s dwell, 0.2 s gap. Steps whose measured travel is zero are reported as stall/chopped rather than as delivered torque, and the per-step current estimate uses `(|V_cmd| − |BEMF|)/R_winding` so the numbers do not claim 8 A while the driver is chopping at its 3.2 A comparator.
+Run as specified: `lim_volt 4.5`, then `t 0.5 … t 4.0` in 0.5 V steps, `--torque-dwell` 1.2 s, 0.2 s gap. Steps whose measured travel is zero are reported as stall/chopped rather than as delivered torque, and the per-step current estimate uses `(|V_cmd| − |BEMF|)/R_winding` so the numbers do not claim 8 A while the driver is chopping at its 3.2 A comparator.
 
 The 1.2 s/0.2 s duty is what keeps the stator thermally survivable at the OCP rail; the runner must not lengthen it. No `save` is issued after `lim_volt`, so the 4.5 V ceiling does not persist into later boots.
 
-### 6. Disarm on every exit path
+### 6. Disarm on every exit path, and persist the result
 
 `try/except/finally` with `v 0.0`, `t 0.0`, `disarm` in the `finally` block, then a bounded read loop that confirms an `arm:0` record; a failed confirmation is reported as a run failure, not merely logged.
+
+The JSON summary is written by default (timestamped filename) with `--no-report` as the escape hatch, because the ceiling is this change's only deliverable and an opt-in flag would leave it in scrollback.
+
+### 7. Assert motion direction at every stage
+
+Output velocity must share the sign of the commanded torque or velocity; a mismatch aborts the run with an explicit "kinematic sign is inverted" message, and tracking error is reported signed.
+
+This is not defensive padding. Magnitudes are all the ceiling and saturation tests consume, so a regression of `target_mot_vel = -MINIATA_GEAR_RATIO * v_cmd` — the single most expensive bug in this project's history — would report **100% tracking and a clean ceiling with the horn running backwards**. The torque stage gets the same assertion, since its only pass criterion is otherwise "it moved".
 
 ## Risks / Trade-offs
 
 - **`[DIAG]` is the only in-band view of TIM1 registers** → once removed, PWM-register forensics require a rebuild. Accepted: PWM bring-up is signed off, and the register dump can come back on the next build if a DRV fault ever needs it.
 - **The runner's parser is coupled to the firmware's telemetry format** → a field rename silently yields `None`. Mitigated by failing the stage loudly on a missing field instead of substituting a default.
-- **Battery sag during the ramp corrupts the ceiling** → the runner reports the sag itself; if output velocity stops increasing while the ceiling still has headroom, the report labels the stop as supply-limited rather than commutation-limited, using loop rate as the discriminator.
+- **Battery sag during the ramp corrupts the ceiling, and cannot be measured** → `present_vbus` is a constant `5.0f` on this board (no VBUS sense populated), so sag cannot be separated from load torque. Rather than pretending otherwise, the report labels a below-rail, well-sampled stop as `torque/load` *and* attaches a caveat that supply sag is not excluded. Measuring it properly is a separate change (ADC channel on the rail).
 - **Torque at 4.0 V heats a small stator** → operator hand-check between stages; the runner refuses to run the velocity ramp if the torque stage did not complete, so a heat-soaked run is not silently attributed to commutation limits.
 - **Position stage zeroes the reference while armed** → `zero` runs before any `p`/`q` command and target position is re-issued afterwards, so the reference change cannot cause a step command into the gearbox.

@@ -37,6 +37,29 @@ The characterization runner SHALL raise the voltage ceiling in proportion to com
 - **WHEN** the velocity ramp terminates because measured output velocity stops increasing
 - **THEN** the runner SHALL report the peak sustained output velocity, the corresponding rotor velocity and electrical frequency at 7 pole pairs, and the loop rate observed at that step
 
+#### Scenario: Ceiling persisted by default
+- **WHEN** a characterization run terminates
+- **THEN** the runner SHALL write its JSON summary to a timestamped report file unless explicitly told not to, so the measured ceiling is not left only in terminal scrollback
+
+#### Scenario: Unmeasurable cause is not misattributed
+- **WHEN** the velocity ceiling is reached with the voltage ceiling below the rail and with adequate commutation sampling
+- **THEN** the report SHALL state that supply sag cannot be excluded, because bus voltage is not measured on this board
+
+### Requirement: Kinematic direction assertion
+The runner SHALL verify that measured output motion shares the sign of the commanded direction and SHALL abort the run when it does not, because velocity magnitudes alone cannot distinguish correct motion from an inverted kinematic sign.
+
+#### Scenario: Reversed sign under velocity command
+- **WHEN** `v <target>` produces output velocity of the opposite sign
+- **THEN** the runner SHALL abort before recording any ceiling, and SHALL report the failure as an inverted output-to-rotor kinematic sign
+
+#### Scenario: Reversed sign under torque command
+- **WHEN** `t <effort>` produces steady output rotation opposing the commanded torque direction
+- **THEN** the runner SHALL treat the run as invalid rather than as a successful torque stage
+
+#### Scenario: Sign is preserved in tracking statistics
+- **WHEN** tracking error is reported per velocity step
+- **THEN** it SHALL be signed, so reversed motion reads as negative tracking rather than as 100%
+
 ### Requirement: Guaranteed motor disarm on every exit path
 The characterization runner SHALL leave the actuator disarmed regardless of how it terminates.
 
@@ -52,8 +75,8 @@ The characterization runner SHALL leave the actuator disarmed regardless of how 
 The torque stage SHALL sweep `t` from 0.5 V to 4.0 V at a 4.5 V ceiling and record delivered motion per step, serving as a go/no-go gate that the motor spins at all before velocity characterization.
 
 #### Scenario: Torque step recorded
-- **WHEN** the runner commands `t <effort>` and holds for the dwell
-- **THEN** it SHALL record the resulting output-shaft velocity and total travel, and report the per-step current estimate derived from the commanded effort minus measured back-EMF over winding resistance
+- **WHEN** the runner commands `t <effort>` and holds for a 1.2 s dwell followed by a 0.2 s gap
+- **THEN** it SHALL record the resulting output-shaft velocity and total travel, and report the per-step current estimate derived from the measured quadrature voltage (reported as `iq`/2) minus measured back-EMF over winding resistance
 
 #### Scenario: Stall step identified
 - **WHEN** a torque step produces no measurable motion while the driver is armed

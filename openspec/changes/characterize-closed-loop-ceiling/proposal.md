@@ -6,7 +6,7 @@ The dual-encoder servo now runs in all four control modes, but nobody knows what
 
 - **Retire the bring-up `[DIAG]` print, add a loop-rate telemetry field**: replace the 1 Hz, 11-field register dump in `motor_app.cpp` with a `loop_hz` value (measured superloop iterations per second) published in the `pos:/vel:/iq:/mot:/arm:` telemetry line. This both frees flash (the build sits 512 B below Katapult's 57,344 B limit) and removes a periodic 250 kbaud burst from the loop being measured.
 - **Derive rotor speed from the motor encoder**: publish `present_mot_vel` from the shared `motEnc` rather than relying on SimpleFOC's internal filtered `shaft_velocity` for reporting, so the ceiling measurement is not distorted by the velocity LPF used by the PID.
-- **Rewrite the host runner `firmware/scripts/characterize_closed_loop.py`**: battery-safe dynamic voltage ceiling (`min(5.0, 1.0 + 21.1538·|v_out|/450)`), 1.0–1.5 s dwell per velocity step, `arm:0` verification with guaranteed disarm, 7 pole pairs, BEMF-aware current estimate, abort-on-`err:` handling, and a recorded ceiling with the loop-rate context that explains it.
+- **Rewrite the host runner `firmware/scripts/characterize_closed_loop.py`**: battery-safe dynamic voltage ceiling (`min(5.0, 1.0 + 21.1538·|v_out|/450)`), 1.0 s dwell per velocity step and 1.2 s for torque, signed direction assertions on every stage (a reversed kinematic sign must abort, not report a healthy ceiling), `arm:0` verification with guaranteed disarm, 7 pole pairs, BEMF-aware current estimate, abort-on-`err:` handling, a JSON summary written by default, and a recorded ceiling with the loop-rate context that explains it.
 - **Run the three stages on the external 5 V battery**: torque sweep as specified (0.5–4.0 V, gates "does it spin at all"), velocity ramp to saturation, then direct and trapezoidal position.
 - **Reconcile the documentation with measurement**: pole pairs 7 everywhere, voltage envelope labelled by power source (USB 1 A vs battery), the dead `lim_curr` command removed, and the velocity requirement restated as empirical ceiling discovery with 100+ rad/s retained as a stretch target.
 - **Supersede `test-closed-loop-modes-max-vel`**, whose tasks are both unchecked and already satisfied by committed-in-working-tree code.
@@ -24,6 +24,7 @@ The dual-encoder servo now runs in all four control modes, but nobody knows what
 - `firmware/src/motor_app.cpp`: retire `[DIAG]`, publish loop rate, refine motor velocity telemetry.
 - `firmware/src/comm_uart.cpp`: telemetry line field, remove dead `lim_curr`, `help` text.
 - `firmware/scripts/characterize_closed_loop.py`: rewritten characterization runner.
-- `AGENTS.md`, `handover.md`: pole-pair and power-envelope corrections; `AGENTS.md` also carries the stale 6-pole-pair and USB-only limits.
+- `AGENTS.md`: it carried both stale claims, so pole pairs are corrected to 7 (with the measured derivation) and the voltage envelope is split by power source.
+- `handover.md`: its pole-pair and battery-envelope statements were already correct. It needed the unvalidated-encoder-ship-point caveat and a §6 action plan that points at the runner that exists instead of one to be written.
 - Flash budget: the build must stay below 57,344 B; the DIAG removal is the funding source for the new field.
 - Hardware: requires the board on an external 5 V battery with the 1104 motor and gearbox attached; USB-only power cannot supply the 1.6–2.0 A stationary envelope.

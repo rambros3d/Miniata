@@ -23,6 +23,11 @@ cannot command a stall current that trips the DRV8311's ~3.2 A OCP comparator.
 The motor is disarmed on every exit path, including exceptions and Ctrl-C, and
 the disarm is confirmed from telemetry before the port is closed.
 
+Direction is asserted at every stage: output velocity must share the sign of the
+commanded torque or velocity. A reversed kinematic sign - the bug this project
+already hit once - would otherwise read as perfect tracking, because the ceiling
+and saturation tests consume |velocity|.
+
 Telemetry contract (firmware -> host, 20 Hz, key:value):
 
     pos:<rad> vel:<rad/s> iq:<Vq*2> mot:<rad> mvel:<rad/s> arm:<0|1> lhz:<Hz>
@@ -35,8 +40,11 @@ Usage
 -----
     python3 characterize_closed_loop.py                       # all stages
     python3 characterize_closed_loop.py --stages velocity
-    python3 characterize_closed_loop.py --no-report-run ...    # just inspect
-    python3 characterize_closed_loop.py --report report.json
+    python3 characterize_closed_loop.py --report run1.json
+    python3 characterize_closed_loop.py --no-report            # do not write JSON
+
+By default a JSON summary is written to characterize_<UTC timestamp>.json, so
+the measured ceiling is never left only in scrollback.
 
 Exit status is non-zero if any stage failed or the final disarm was not
 confirmed.
@@ -231,7 +239,7 @@ class Runner:
         )
         for v in steps:
             self.client.command(f"t {v:.2f}")
-            samples = self.client.collect(self.args.dwell)
+            samples = self.client.collect(self.args.torque_dwell)
             self.client.command("t 0.00")
             time.sleep(0.2)
 
@@ -245,6 +253,18 @@ class Runner:
             bemf = abs(mvel) / KV_RAD_PER_V
             current = max(0.0, abs(vq) - bemf) / self.args.winding_ohm
             stalled = abs(out_vel) < 0.2 and abs(travel) < 0.01
+
+            # A calibrated actuator turns the way the torque pushes it. If the
+            # sign disagrees, the kinematic mapping is inverted and every later
+            # number in this run is untrustworthy.
+            if not stalled and (v > 0) != (out_vel > 0):
+                raise ProtocolError(
+                    f"t {v:+.2f} V produced {out_vel:+.2f} rad/s output: motion "
+                    f"opposes the commanded torque direction. The output-to-rotor "
+                    f"kinematic sign is inverted (check sensor_direction and "
+                    f"MINIATA_GEAR_RATIO in motor_app.cpp); no ceiling is meaningful "
+                    f"until that is fixed."
+                )
 
             entry = {
                 "effort_v": v,
@@ -300,6 +320,16 @@ class Runner:
             f_elec = electrical_hz(out_vel)
             samples_per_cycle = loop_hz / f_elec if f_elec > 1.0 else float("nan")
 
+            # Same direction assertion as the torque stage: a reversed kinematic
+            # sign would otherwise read as 100% tracking, because |vel| is what
+            # the ceiling and saturation tests consume.
+            if abs(out_vel) > 0.5 and (target > 0) != (out_vel > 0):
+                raise ProtocolError(
+                    f"v {target:+.2f} produced {out_vel:+.2f} rad/s output: the "
+                    f"output-to-rotor kinematic sign is inverted. Fix "
+                    f"target_mot_vel in motor_app.cpp before measuring a ceiling."
+                )
+
             entry = {
                 "target": target,
                 "ceiling_v": ceiling,
@@ -308,7 +338,8 @@ class Runner:
                 "elec_hz": f_elec,
                 "loop_hz": loop_hz,
                 "samples_per_elec_cycle": samples_per_cycle,
-                "tracking_pct": 100.0 * abs(out_vel) / target if target else 0.0,
+                # Signed: a backwards run must not read as 100% tracking.
+                "tracking_pct": 100.0 * out_vel / target if target else 0.0,
                 "samples": len(samples),
             }
             self.results["velocity"].append(entry)
@@ -356,6 +387,16 @@ class Runner:
         else:
             mechanism = "torque/load (velocity stopped rising with voltage headroom left)"
 
+        # VBUS is not measured on this board (present_vbus is a constant 5.0 V),
+        # so supply sag cannot be separated from load torque. Say so instead of
+        # implying the motor was characterized out of headroom when the battery
+        # may simply have been dipping.
+        caveats = []
+        if not rail_limited and not commutation_limited:
+            caveats.append(
+                "supply sag cannot be excluded: VBUS is not measured on this board"
+            )
+
         ceiling = {
             "out_vel": peak_abs,
             "out_rpm": peak_abs * 9.5493,
@@ -367,6 +408,7 @@ class Runner:
             "ceiling_v": peak["ceiling_v"],
             "stop_reason": stop_reason,
             "mechanism": mechanism,
+            "caveats": caveats,
             "stretch_target_100_rad_s_reached": peak_abs >= 100.0,
         }
         self.results["ceiling"] = ceiling
@@ -380,6 +422,8 @@ class Runner:
               f"({samples_per_cycle:5.1f} passes per electrical cycle)")
         print(f"  Stop reason  : {stop_reason}")
         print(f"  Limiting     : {mechanism}")
+        for caveat in caveats:
+            print(f"  Caveat       : {caveat}")
         print(f"  100 rad/s stretch target: "
               f"{'REACHED' if ceiling['stretch_target_100_rad_s_reached'] else 'not reached'}")
         print("-" * 74)
@@ -488,7 +532,10 @@ def build_parser():
         help="comma-separated subset of torque,velocity,position",
     )
     p.add_argument("--dwell", type=float, default=1.0,
-                   help="velocity/torque dwell per step (>=1.0 s for 20 Hz telemetry)")
+                   help="velocity dwell per step (>=1.0 s for 20 Hz telemetry)")
+    p.add_argument("--torque-dwell", type=float, default=1.2,
+                   help="torque dwell per step; together with the 0.2 s gap this is "
+                        "the duty cycle the stator's thermal survival rests on")
     p.add_argument("--rail", type=float, default=MAX_RAIL_V, help="supply rail voltage")
     p.add_argument("--winding-ohm", type=float, default=WINDING_OHM,
                    help="motor phase resistance for the current estimate")
@@ -511,8 +558,17 @@ def build_parser():
                    default=[3.142, 10.0, 30.0, -3.142, 15.0, 50.0, 0.0, 10.0, 30.0],
                    help="flat triples target vmax amax")
 
-    p.add_argument("--report", default=None, help="write a JSON summary to this path")
+    p.add_argument("--report", default=None,
+                   help="JSON summary path (default: characterize_<UTC timestamp>.json in "
+                        "the current directory)")
+    p.add_argument("--no-report", action="store_true",
+                   help="skip writing the JSON summary entirely")
     return p
+
+
+def default_report_path():
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    return f"characterize_{stamp}.json"
 
 
 def main(argv=None):
@@ -556,10 +612,13 @@ def main(argv=None):
         client.close()
 
         print_summary(runner.results)
-        if args.report:
-            with open(args.report, "w") as fh:
+        # The measured ceiling is this run's only deliverable, so persist it by
+        # default rather than leaving it in scrollback.
+        if not args.no_report:
+            path = args.report or default_report_path()
+            with open(path, "w") as fh:
                 json.dump(_json_safe(runner.results), fh, indent=2)
-            print(f"\nJSON report written to {args.report}")
+            print(f"\nJSON report written to {path}")
 
     return status
 

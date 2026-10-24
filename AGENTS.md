@@ -73,7 +73,7 @@ This document records persistent hardware configurations, developer workflows, a
     - **USB 5V (1 A port budget)**: coil current MUST stay under **$\le 1\text{ A}$** total, i.e. `voltage_limit` $\le 0.4\text{ V}$–$0.5\text{ V}$ stationary. Sustained motion above ~20 rad/s output is not feasible.
     - **External 5V battery**: `voltage_limit` $\le 0.8\text{ V}$–$1.0\text{ V}$ stationary ($\approx 1.6\text{ A}$–$2.0\text{ A}$, safely below OCP) for breakaway torque and stiction.
     - **Only while the rotor is turning** may the voltage rise toward the full 5.0 V rail, because back-EMF opposes it: $V_{ceiling} \approx 1.0 + |\omega_{rotor}| / 450$ (450 rad/s per volt = 4300 RPM/V), clamped at 5.0 V. That formula exhausts the rail at about 85 rad/s output; any velocity above that needs more than 5 V, not more current.
-  - The closed-loop velocity ceiling is characterized in the **external-battery** regime (`openspec/changes/characterize-closed-loop-ceiling`). Results from a USB-powered run are not comparable — the port's 1 A budget saturates long before the motor does.
+  - The closed-loop velocity ceiling is to be characterized in the **external-battery** regime (`openspec/changes/characterize-closed-loop-ceiling`). Results from a USB-powered run are not comparable — the port's 1 A budget saturates long before the motor does.
 
 ---
 

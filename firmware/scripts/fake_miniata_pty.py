@@ -53,9 +53,12 @@ def _frange(start, stop, step):
 class FakeMiniata:
     """Minimal plant: velocity/torque/position modes with a speed ceiling."""
 
-    def __init__(self, speed_limit, loop_hz):
+    def __init__(self, speed_limit, loop_hz, invert=False):
         self.speed_limit = speed_limit
         self.loop_hz = loop_hz
+        # invert=True emulates the historical kinematic-sign bug: the plant
+        # turns the wrong way for the commanded direction.
+        self.output_sign = -1.0 if invert else 1.0
         self.pos = 0.0        # unwrapped output position (rad)
         self.vel = 0.0        # output velocity (rad/s)
         self.arm = 0
@@ -104,7 +107,8 @@ class FakeMiniata:
         # iq is the firmware's Vq*2 (1 / 0.5 ohm), mvel the rotor velocity.
         vq = self.effort if self.mode == "torque" else self.vel / KV_RAD_PER_V
         return (
-            f"pos:{self.pos:.3f} vel:{self.vel:.3f} iq:{2.0 * vq:.3f} "
+            f"pos:{self.output_sign * self.pos:.3f} "
+            f"vel:{self.output_sign * self.vel:.3f} iq:{2.0 * vq:.3f} "
             f"mot:{self.pos * -GEAR_RATIO:.3f} mvel:{-GEAR_RATIO * self.vel:.2f} "
             f"arm:{self.arm} lhz:{int(self.loop_hz)}"
         )
@@ -200,7 +204,7 @@ def serve(master_fd, stop_event, device, log_path):
             json.dump(device.commands, fh, indent=2)
 
 
-def _run_against_fake(args, extra, loop_hz=None, speed_limit=None):
+def _run_against_fake(args, extra, loop_hz=None, speed_limit=None, invert=None):
     """Start the fake on a pty, run the real runner, return (proc, device, log)."""
     master_fd, slave_fd = pty.openpty()
     # Raw mode on the slave: without it the line discipline echoes everything
@@ -210,6 +214,7 @@ def _run_against_fake(args, extra, loop_hz=None, speed_limit=None):
     device = FakeMiniata(
         speed_limit if speed_limit is not None else args.speed_limit,
         loop_hz if loop_hz is not None else args.loop_hz,
+        invert=bool(invert),
     )
     stop_event = threading.Event()
     log_path = args.log
@@ -311,7 +316,7 @@ def self_test(args):
     print("\nRun 2: velocity only, loop 1.5 kHz (must be classified as commutation)")
     proc2, _ = _run_against_fake(
         args,
-        ["--stages", "velocity", "--dwell", "1.0",
+        ["--stages", "velocity", "--dwell", "1.0", "--no-report",
          "--vel-start", "15", "--vel-max", "20", "--vel-step", "5"],
         loop_hz=1500.0,
     )
@@ -319,6 +324,20 @@ def self_test(args):
     _assert("commutation sampling" in proc2.stdout,
             "commutation-limited ceiling not classified as such", proc2)
     print("  ok: low loop rate classified as commutation-limited")
+
+    print("\nRun 3: inverted plant (kinematic sign bug) must abort the ramp")
+    proc3, _ = _run_against_fake(
+        args,
+        ["--stages", "velocity", "--dwell", "1.0", "--no-report",
+         "--vel-start", "5", "--vel-max", "10", "--vel-step", "5"],
+        invert=True,
+    )
+    _assert(proc3.returncode != 0, "inverted plant did not fail the run", proc3)
+    _assert("kinematic sign is inverted" in proc3.stderr,
+            "inversion was not reported as a kinematic sign error", proc3)
+    _assert("Motor disarmed (arm:0 confirmed)" in proc3.stdout,
+            "inverted run did not disarm", proc3)
+    print("  ok: inversion aborts with a sign error and still disarms")
 
     print("\nSELF-TEST PASSED")
     return 0
