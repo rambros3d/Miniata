@@ -19,12 +19,19 @@ extern SPIClass SPI_2;
 extern MagneticSensorMT6701SSI motEnc;  // motor-shaft encoder   (CS = ENC_CS1)
 extern MagneticSensorMT6701SSI outEnc;  // output-shaft encoder  (CS = ENC_CS2)
 
+// TX-only debug UART on PB4 (USART2_TX) for the encoder bring-up / sweep app.
+// The motor app logs through DevSerial (USART1 on PB6/PB7) instead, so BenchLog
+// is compiled out of that image entirely.
+#if !defined(MINIATA_MOTOR_APP)
+extern HardwareSerial BenchLog;
+#endif
+
 // PB15 back to GPIO output holding the SLEEP level. Call after init() + first
 // transactions, and again after any settings change (spi_init re-muxes MOSI).
 void restoreSleepPin();
 
-// Initialise BenchLog, keep the motor driver asleep, init both readers on
-// SPI_2, absorb the one-time SPI re-init, restore PB15/SLEEP.
+// Initialise BenchLog (bring-up env only), keep the motor driver asleep, init
+// both readers on SPI_2, absorb the one-time SPI re-init, restore PB15/SLEEP.
 void encBusInit();
 
 #endif
