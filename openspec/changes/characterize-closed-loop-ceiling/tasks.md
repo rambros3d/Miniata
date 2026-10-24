@@ -36,4 +36,4 @@ Not executable in the implementation session: no board attached, and the flash s
 
 - [x] 5.1 Correct pole pairs to 7 in `AGENTS.md` and record the measured `2π/0.8904` derivation.
 - [x] 5.2 Split the voltage envelope in `AGENTS.md` by power source (USB 1 A: ≤0.4 V stationary; battery: ≤0.8–1.0 V stationary) and state which regime the characterization ran in.
-- [x] 5.3 Mark `test-closed-loop-modes-max-vel` as superseded by this change.
+- [x] 5.3 Mark `test-closed-loop-modes-max-vel` as superseded by this change, then archive it as `2026-10-24-test-closed-loop-modes-max-vel` with `--skip-specs` so its 6-pole-pair / 100+ rad/s / 4 V-stationary-torque requirements never merge into the main specs.
