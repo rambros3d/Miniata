@@ -9,15 +9,17 @@
 #include <stddef.h>
 #include <string.h>
 #include <stdlib.h>
+#include <ctype.h>
 
 extern BLDCMotor motor;
 extern BLDCDriver3PWM driver;
 extern TrapezoidTrajectory trapezoid;
 extern FlashConfigData flashConfig;
 extern void syncControlTableToConfig(FlashConfigData& cfg);
-extern uint32_t g_loopIterations; // superloop counter, see motor_app.cpp
+extern uint32_t g_loopIterations;
 
-// Serial is defined by the Arduino core and aliased to DevSerial in comm_uart.h
+static HardwareSerial devSerialInstance(LOG_TX);
+#define DevSerial devSerialInstance
 
 static void emergency_rx_callback(serial_t *obj) {
   unsigned char c;
@@ -40,7 +42,7 @@ static bool plotter_mode = false;
 static uint32_t last_telemetry_ms = 0;
 static uint32_t last_loop_iters = 0;
 
-static float parse_float_token(const char*& s) {
+static float parse_float_token(const char* s) {
   while (*s == ' ') s++;
   float val = 0.0f;
   bool neg = false;
@@ -63,11 +65,9 @@ static float parse_float_token(const char*& s) {
 }
 
 static void handleCommand(char* cmd) {
-  // Trim leading whitespace
   while (*cmd == ' ') cmd++;
   if (*cmd == '\0') return;
 
-  // Immediate Katapult bootloader reset trigger
   if (strcmp(cmd, "r") == 0 || strcmp(cmd, "0xF0") == 0 || cmd[0] == '~') {
     DevSerial.println("Rebooting to Katapult bootloader...");
     DevSerial.flush();
@@ -119,578 +119,400 @@ static void handleCommand(char* cmd) {
     return;
   }
 
-  if (strcmp(cmd, "erase_config") == 0) {
+  if (strcmp(cmd, "erase") == 0) {
     controlTable.data.system_cmd = CMD_ERASE_CONFIG;
     DevSerial.println("ok: config erase requested");
     return;
   }
 
-  if (strncmp(cmd, "calib", 5) == 0) {
-    const char* p = cmd + 5;
-    float v = parse_float_token(p);
-    float dir_in = parse_float_token(p);
-    if (v < 0.20f || v > 4.5f) v = 0.80f;
-    Direction dir = (dir_in < -0.5f) ? Direction::CCW : (dir_in > 0.5f ? Direction::CW : Direction::UNKNOWN);
-
-    DevSerial.print("Align @ "); DevSerial.print(v, 2);
-    DevSerial.print("V (dir="); DevSerial.print((int)dir); DevSerial.println(")");
-
-    digitalWrite(DRV_SLEEP, HIGH);
-    motor.enable();
-    driver.enable();
-    motor.voltage_sensor_align = v;
-    motor.voltage_limit = v;
-    driver.voltage_limit = 5.0f;
-
-    // Friction dither to settle stiction around _3PI_2 alignment
-    for (int d = 0; d < 30; d++) {
-      float d_ang = (d % 2 == 0 ? 0.35f : -0.35f) * (1.0f - (float)d / 30.0f);
-      motor.setPhaseVoltage(v, 0, _3PI_2 + d_ang);
-      delay(10);
-      motEnc.update();
-      restoreSleepPin();
-    }
-    motor.setPhaseVoltage(v, 0, _3PI_2);
-    delay(250);
-
-    motor.sensor_direction = dir;
-    motor.zero_electric_angle = NOT_SET;
-    motor.controller = MotionControlType::velocity;
-    int res = motor.initFOC();
-    motor.voltage_limit = controlTable.data.limit_voltage;
-    driver.voltage_limit = 5.0f;
-    if (controlTable.data.arm_state == 1) {
-      digitalWrite(DRV_SLEEP, HIGH);
-      motor.enable();
-    } else {
-      digitalWrite(DRV_SLEEP, LOW);
-      motor.disable();
-    }
-
-    DevSerial.print("res: "); DevSerial.println(res);
-    DevSerial.print("zero_ang: "); DevSerial.println(motor.zero_electric_angle, 4);
-    DevSerial.print("dir: "); DevSerial.println((int)motor.sensor_direction);
-
-    if (res && (int)motor.sensor_direction != 0) {
-      flashConfig.zero_electric_angle = motor.zero_electric_angle;
-      flashConfig.sensor_direction = (int8_t)motor.sensor_direction;
-      flashConfig.calibrated = 1;
-      controlTable.data.calibrated = 1;
-      syncControlTableToConfig(flashConfig);
-      flashConfigSave(flashConfig);
-      DevSerial.println("Align OK! Saved.");
-    } else {
-      DevSerial.println("Align FAIL.");
-    }
+  if (strncmp(cmd, "vel", 3) == 0) {
+    float v = parse_float_token(cmd + 3);
+    controlTable.data.vel_max = v;
+    DevSerial.print("ok: vel_max=");
+    DevSerial.println(v, 3);
     return;
   }
 
-  // Exact Pole-Pair Measurement: pp [voltage]
-  if (strncmp(cmd, "pp", 2) == 0) {
-    const char* p = cmd + 2;
-    float v = parse_float_token(p);
-    if (v < 0.20f || v > 4.5f) v = 2.5f;
-
-    DevSerial.print("Measuring pole pairs @ "); DevSerial.print(v, 2); DevSerial.println("V...");
-    controlTable.data.arm_state = 1;
-    restoreSleepPin();
-    driver.enable();
-    motor.voltage_limit = v;
-    driver.voltage_limit = 5.0f;
-
-    // 1. Initial lock at angle 0 with decaying dither to settle stiction
-    for (int d = 0; d < 30; d++) {
-      float d_ang = (d % 2 == 0 ? 0.3f : -0.3f) * (1.0f - (float)d / 30.0f);
-      motor.setPhaseVoltage(v, 0, d_ang);
-      delay(10);
-      motEnc.update();
-      restoreSleepPin();
-    }
-    motor.setPhaseVoltage(v, 0, 0);
-    delay(400);
-    motEnc.update();
-    restoreSleepPin();
-    float s_mot = motEnc.getMechanicalAngle();
-    float last_m = s_mot;
-    float total_moved = 0.0f;
-
-    // 2. Rotate electrical angle through 4*PI (2 electrical turns) over 3.0s in 600 steps
-    const int total_steps = 600;
-    const float total_elec = 4.0f * (float)M_PI;
-    for (int i = 0; i <= total_steps; i++) {
-      float a = total_elec * (float)i / (float)total_steps;
-      motor.setPhaseVoltage(v, 0, a);
-      delay(5);
-      motEnc.update();
-      restoreSleepPin();
-      float cur_m = motEnc.getMechanicalAngle();
-      float dm = cur_m - last_m;
-      if (dm > (float)M_PI) dm -= 2.0f * (float)M_PI;
-      if (dm < -(float)M_PI) dm += 2.0f * (float)M_PI;
-      total_moved += dm;
-      last_m = cur_m;
-      if (i % 100 == 0) {
-        DevSerial.print("i="); DevSerial.print(i);
-        DevSerial.print(" a="); DevSerial.print(a, 2);
-        DevSerial.print(" m="); DevSerial.print(cur_m, 3);
-        DevSerial.print(" C1="); DevSerial.print(TIM1->CCR1);
-        DevSerial.print(" C2="); DevSerial.print(TIM1->CCR2);
-        DevSerial.print(" C3="); DevSerial.println(TIM1->CCR3);
-      }
-    }
-
-    motor.setPhaseVoltage(0, 0, 0);
-    if (controlTable.data.arm_state == 1) {
-      digitalWrite(DRV_SLEEP, HIGH);
-      motor.enable();
-    } else {
-      digitalWrite(DRV_SLEEP, LOW);
-      motor.disable();
-    }
-    motor.voltage_limit = controlTable.data.limit_voltage;
-    driver.voltage_limit = 5.0f;
-
-    float abs_moved = fabsf(total_moved);
-    float est_pp = (abs_moved > 0.1f) ? (total_elec / abs_moved) : 0.0f;
-
-    DevSerial.print("Start m: "); DevSerial.println(s_mot, 4);
-    DevSerial.print("End m:   "); DevSerial.println(last_m, 4);
-    DevSerial.print("Total dMot: "); DevSerial.print(total_moved, 4); DevSerial.println(" rad");
-    DevSerial.print("Estimated Pole Pairs: "); DevSerial.println(est_pp, 2);
-    DevSerial.print("Nearest Integer PP:   "); DevSerial.println((int)roundf(est_pp));
+  if (strncmp(cmd, "acc", 3) == 0) {
+    float a = parse_float_token(cmd + 3);
+    controlTable.data.acc_max = a;
+    DevSerial.print("ok: acc_max=");
+    DevSerial.println(a, 3);
     return;
   }
 
-  if (strncmp(cmd, "test", 4) == 0) {
-    const char* p = cmd + 4;
-    float v = parse_float_token(p);
-    if (v < 0.10f || v > 4.5f) v = 2.0f;
-    DevSerial.print("3-PWM test @ "); DevSerial.print(v, 2); DevSerial.println("V");
-    digitalWrite(DRV_SLEEP, HIGH);
-    motor.enable();
-    driver.enable();
-    motor.voltage_limit = v;
-    driver.voltage_limit = 5.0f;
-    for (int i = 0; i <= 20; i++) {
-      float angle = _2PI * i / 20.0f;
-      motor.setPhaseVoltage(v, 0, angle);
-      delay(50);
-      motEnc.update();
-      DevSerial.print("s"); DevSerial.print(i);
-      DevSerial.print(" m="); DevSerial.print(motEnc.getMechanicalAngle(), 4);
-      DevSerial.print(" C1="); DevSerial.print(TIM1->CCR1);
-      DevSerial.print(" C2="); DevSerial.print(TIM1->CCR2);
-      DevSerial.print(" C3="); DevSerial.println(TIM1->CCR3);
-    }
-    motor.setPhaseVoltage(0, 0, 0);
-    driver.disable();
-    DevSerial.println("Done.");
+  if (strncmp(cmd, "kp", 2) == 0) {
+    float kp = parse_float_token(cmd + 2);
+    controlTable.data.pos_kp = kp;
+    DevSerial.print("ok: pos_kp=");
+    DevSerial.println(kp, 3);
     return;
   }
 
-  if (strncmp(cmd, "open", 4) == 0) {
-    const char* p = cmd + 4;
-    float vel = parse_float_token(p);
-    float v_req = parse_float_token(p);
-    float dur_s = parse_float_token(p);
-
-    if (fabsf(vel) < 0.01f) vel = 10.47f; // default 100 rpm = 10.47 rad/s
-    float v_lim = (v_req >= 0.10f && v_req <= 4.5f) ? v_req : 2.5f;
-    if (v_lim > 4.5f) v_lim = 4.5f;
-    uint32_t dur_ms = (dur_s > 0.2f && dur_s <= 30.0f) ? (uint32_t)(dur_s * 1000.0f) : 3000;
-
-    DevSerial.print("Open loop: vel="); DevSerial.print(vel, 1);
-    DevSerial.print(" V="); DevSerial.print(v_lim, 2);
-    DevSerial.print(" dur="); DevSerial.print(dur_ms); DevSerial.println("ms");
-
-    digitalWrite(DRV_SLEEP, HIGH);
-    motor.enable();
-    driver.enable();
-    motor.voltage_limit = v_lim;
-    driver.voltage_limit = 5.0f;
-
-    motEnc.update();
-    outEnc.update();
-    float s_mot = motEnc.getMechanicalAngle();
-    float last_m = s_mot;
-    float total_d_mot = 0.0f;
-
-    uint32_t t0 = millis();
-    uint32_t last_print = t0;
-    float elec_angle = 0.0f;
-    uint32_t last_loop = micros();
-
-    while (millis() - t0 < dur_ms) {
-      uint32_t now = micros();
-      float dt = (now - last_loop) * 1e-6f;
-      last_loop = now;
-      if (dt > 0.01f) dt = 0.001f;
-
-      uint32_t elapsed = millis() - t0;
-      float cur_vel = (elapsed < 500) ? vel * ((float)elapsed / 500.0f) : vel;
-
-      elec_angle = _normalizeAngle(elec_angle + cur_vel * (float)motor.pole_pairs * dt);
-      motor.setPhaseVoltage(v_lim, 0, elec_angle);
-      delayMicroseconds(500);
-
-      motEnc.update();
-      float cur_m = motEnc.getMechanicalAngle();
-      float dm = cur_m - last_m;
-      if (dm > (float)M_PI) dm -= 2.0f * (float)M_PI;
-      if (dm < -(float)M_PI) dm += 2.0f * (float)M_PI;
-      total_d_mot += dm;
-      last_m = cur_m;
-
-      uint32_t now_ms = millis();
-      if (now_ms - last_print >= 100) {
-        last_print = now_ms;
-        DevSerial.print("t="); DevSerial.print(now_ms - t0);
-        DevSerial.print(" mot="); DevSerial.print(cur_m, 3);
-        DevSerial.print(" dTot="); DevSerial.print(total_d_mot, 2);
-        DevSerial.print(" C1="); DevSerial.print(TIM1->CCR1);
-        DevSerial.print(" C2="); DevSerial.print(TIM1->CCR2);
-        DevSerial.print(" C3="); DevSerial.println(TIM1->CCR3);
-      }
-    }
-
-    motor.setPhaseVoltage(0, 0, 0);
-    if (controlTable.data.arm_state == 1) {
-      digitalWrite(DRV_SLEEP, HIGH);
-      motor.enable();
-    } else {
-      digitalWrite(DRV_SLEEP, LOW);
-      motor.disable();
-    }
-    motor.voltage_limit = controlTable.data.limit_voltage;
-    driver.voltage_limit = 5.0f;
-
-    motEnc.update();
-    outEnc.update();
-    DevSerial.print("End mot="); DevSerial.print(motEnc.getMechanicalAngle(), 4);
-    DevSerial.print(" dTot="); DevSerial.print(total_d_mot, 2);
-    DevSerial.print(" out="); DevSerial.println(outEnc.getMechanicalAngle(), 4);
+  if (strncmp(cmd, "ki", 2) == 0) {
+    float ki = parse_float_token(cmd + 2);
+    controlTable.data.pos_ki = ki;
+    DevSerial.print("ok: pos_ki=");
+    DevSerial.println(ki, 3);
     return;
   }
 
-  // Gearbox Stiction Sweep: slowly ramp torque voltage and measure breakaway
-  if (strncmp(cmd, "stiction", 8) == 0) {
-    const char* p = cmd + 8;
-    float max_v = parse_float_token(p);
-    if (max_v < 0.10f || max_v > 4.5f) max_v = 2.0f;
+  if (strncmp(cmd, "kd", 2) == 0) {
+    float kd = parse_float_token(cmd + 2);
+    controlTable.data.pos_kd = kd;
+    DevSerial.print("ok: pos_kd=");
+    DevSerial.println(kd, 3);
+    return;
+  }
 
-    DevSerial.print("Stiction sweep (max "); DevSerial.print(max_v, 2); DevSerial.println("V)");
-    digitalWrite(DRV_SLEEP, HIGH);
-    motor.enable();
-    driver.enable();
-    driver.voltage_limit = 5.0f;
-    motor.controller = MotionControlType::torque;
+  if (strncmp(cmd, "volt", 4) == 0) {
+    float lim = parse_float_token(cmd + 4);
+    controlTable.data.limit_voltage = lim;
+    DevSerial.print("ok: limit_voltage=");
+    DevSerial.println(lim, 3);
+    return;
+  }
 
-    float fwd_v = 0.0f, rev_v = 0.0f;
+  if (strncmp(cmd, "off", 3) == 0) {
+    float off = parse_float_token(cmd + 3);
+    controlTable.data.zero_offset = off;
+    DevSerial.print("ok: zero_offset=");
+    DevSerial.println(off, 3);
+    return;
+  }
 
-    // 1. Forward sweep
-    motEnc.update();
-    float s_mot = motEnc.getMechanicalAngle();
-    for (float v = 0.04f; v <= max_v; v += 0.02f) {
-      motor.voltage_limit = v + 0.1f;
-      motor.move(v);
-      for (int t = 0; t < 60; t++) { motor.loopFOC(); delayMicroseconds(1000); }
-      motEnc.update();
-      float d = motEnc.getMechanicalAngle() - s_mot;
-      if (d > (float)M_PI) d -= 2.0f * (float)M_PI;
-      if (d < -(float)M_PI) d += 2.0f * (float)M_PI;
-      DevSerial.print("V="); DevSerial.print(v, 2);
-      DevSerial.print(" dMot="); DevSerial.println(d, 3);
-      if (fabsf(d) >= 0.04f) { fwd_v = v; break; }
-    }
-    motor.move(0.0f);
-    for (int t = 0; t < 50; t++) { motor.loopFOC(); delayMicroseconds(1000); }
-
-    // 2. Reverse sweep
-    motEnc.update();
-    s_mot = motEnc.getMechanicalAngle();
-    for (float v = -0.04f; v >= -max_v; v -= 0.02f) {
-      motor.voltage_limit = fabsf(v) + 0.1f;
-      motor.move(v);
-      for (int t = 0; t < 60; t++) { motor.loopFOC(); delayMicroseconds(1000); }
-      motEnc.update();
-      float d = motEnc.getMechanicalAngle() - s_mot;
-      if (d > (float)M_PI) d -= 2.0f * (float)M_PI;
-      if (d < -(float)M_PI) d += 2.0f * (float)M_PI;
-      DevSerial.print("V="); DevSerial.print(v, 2);
-      DevSerial.print(" dMot="); DevSerial.println(d, 3);
-      if (fabsf(d) >= 0.04f) { rev_v = v; break; }
-    }
-    motor.move(0.0f);
-    for (int t = 0; t < 50; t++) { motor.loopFOC(); delayMicroseconds(1000); }
-
-    motor.voltage_limit = controlTable.data.limit_voltage;
-    driver.voltage_limit = 5.0f;
-    motor.controller = MotionControlType::velocity;
+  if (strncmp(cmd, "traj", 4) == 0) {
+    float pos = parse_float_token(cmd + 4);
     controlTable.data.control_mode = MODE_TRAP_POS;
-    controlTable.data.target_pos = controlTable.getUnwrappedOutAngle();
-    trapezoid.reset(controlTable.data.target_pos, 0.0f);
-
-    DevSerial.print("Fwd break: "); DevSerial.print(fwd_v, 2);
-    DevSerial.print(" V (est "); DevSerial.print((fwd_v / 0.6f) * 1000.0f, 0); DevSerial.println(" mA)");
-    DevSerial.print("Rev break: "); DevSerial.print(rev_v, 2);
-    DevSerial.print(" V (est "); DevSerial.print((fabsf(rev_v) / 0.6f) * 1000.0f, 0); DevSerial.println(" mA)");
+    controlTable.data.target_pos = pos;
+    DevSerial.print("ok: traj target_pos=");
+    DevSerial.println(pos, 3);
     return;
   }
 
-  // Trajectory position setpoint: q <pos> [vel_max] [acc_max]
-  if (cmd[0] == 'q' && (cmd[1] == ' ' || cmd[1] == '\0')) {
-    const char* p = cmd + 1;
-    float pos = parse_float_token(p);
-    float v_max = parse_float_token(p);
-    float a_max = parse_float_token(p);
-
-    if (controlTable.data.control_mode != MODE_TRAP_POS) {
-      trapezoid.reset(controlTable.getUnwrappedOutAngle(), controlTable.data.present_out_vel);
-    }
-    controlTable.data.target_pos = pos;
-    if (v_max > 0.01f) controlTable.data.vel_max = v_max;
-    if (a_max > 0.01f) controlTable.data.acc_max = a_max;
-    controlTable.data.control_mode = MODE_TRAP_POS;
-
-    DevSerial.print("ok: q pos=");
-    DevSerial.print(controlTable.data.target_pos, 3);
-    DevSerial.print(" vmax=");
-    DevSerial.print(controlTable.data.vel_max, 2);
-    DevSerial.print(" amax=");
-    DevSerial.println(controlTable.data.acc_max, 2);
-    return;
-  }
-
-  // Direct position setpoint: p <pos>
-  if (cmd[0] == 'p' && (cmd[1] == ' ' || cmd[1] == '\0')) {
-    const char* p = cmd + 1;
-    float pos = parse_float_token(p);
-    controlTable.data.target_pos = pos;
+  if (strncmp(cmd, "dpos", 4) == 0) {
+    float pos = parse_float_token(cmd + 4);
     controlTable.data.control_mode = MODE_DIRECT_POS;
-
-    DevSerial.print("ok: p direct_pos=");
-    DevSerial.println(controlTable.data.target_pos, 3);
+    controlTable.data.target_pos = pos;
+    DevSerial.print("ok: dpos target_pos=");
+    DevSerial.println(pos, 3);
     return;
   }
 
-  // Velocity setpoint: v <vel>
-  if (cmd[0] == 'v' && (cmd[1] == ' ' || cmd[1] == '\0')) {
-    const char* p = cmd + 1;
-    float vel = parse_float_token(p);
-    controlTable.data.target_vel = vel;
+  if (strncmp(cmd, "velc", 4) == 0) {
+    float v = parse_float_token(cmd + 4);
     controlTable.data.control_mode = MODE_VELOCITY;
-
-    DevSerial.print("ok: v vel=");
-    DevSerial.println(controlTable.data.target_vel, 3);
+    controlTable.data.target_vel = v;
+    DevSerial.print("ok: velc target_vel=");
+    DevSerial.println(v, 3);
     return;
   }
 
-  // Effort / torque setpoint: t <effort>
-  if (cmd[0] == 't' && (cmd[1] == ' ' || cmd[1] == '\0')) {
-    const char* p = cmd + 1;
-    float eff = parse_float_token(p);
-    controlTable.data.target_effort = eff;
+  if (strncmp(cmd, "trq", 3) == 0) {
+    float t = parse_float_token(cmd + 3);
     controlTable.data.control_mode = MODE_TORQUE;
-
-    DevSerial.print("ok: t effort=");
-    DevSerial.println(controlTable.data.target_effort, 3);
+    controlTable.data.target_effort = t;
+    DevSerial.print("ok: trq target_effort=");
+    DevSerial.println(t, 3);
     return;
   }
 
-  // Outer loop position gains: gain_pos <kp> [ki] [kd]
-  if (strncmp(cmd, "gain_pos", 8) == 0) {
-    const char* p = cmd + 8;
-    float kp = parse_float_token(p);
-    float ki = parse_float_token(p);
-    float kd = parse_float_token(p);
-
-    if (kp > 0.0f) controlTable.data.pos_kp = kp;
-    if (ki >= 0.0f) controlTable.data.pos_ki = ki;
-    if (kd >= 0.0f) controlTable.data.pos_kd = kd;
-
-    DevSerial.print("ok: gain_pos kp=");
-    DevSerial.print(controlTable.data.pos_kp, 3);
-    DevSerial.print(" ki=");
-    DevSerial.print(controlTable.data.pos_ki, 3);
-    DevSerial.print(" kd=");
-    DevSerial.println(controlTable.data.pos_kd, 3);
-    return;
-  }
-
-  // Trajectory limits: lim_pos <vel_max> <acc_max>
-  if (strncmp(cmd, "lim_pos", 7) == 0) {
-    const char* p = cmd + 7;
-    float v_max = parse_float_token(p);
-    float a_max = parse_float_token(p);
-
-    if (v_max > 0.01f) controlTable.data.vel_max = v_max;
-    if (a_max > 0.01f) controlTable.data.acc_max = a_max;
-
-    DevSerial.print("ok: lim_pos vel_max=");
-    DevSerial.print(controlTable.data.vel_max, 2);
-    DevSerial.print(" acc_max=");
-    DevSerial.println(controlTable.data.acc_max, 2);
-    return;
-  }
-
-  // Voltage limit: lim_volt <v_limit>
-  if (strncmp(cmd, "lim_volt", 8) == 0) {
-    const char* p = cmd + 8;
-    float v_lim = parse_float_token(p);
-    if (v_lim > 5.0f) v_lim = 5.0f;
-    if (v_lim < 0.05f) v_lim = 0.05f;
-    controlTable.data.limit_voltage = v_lim;
-    motor.voltage_limit = v_lim;
-    driver.voltage_limit = 5.0f;
-
-    DevSerial.print("ok: lim_volt=");
-    DevSerial.println(controlTable.data.limit_voltage, 3);
-    return;
-  }
-
-  // Set pole pairs dynamically: pole_pairs <pp>
-  if (strncmp(cmd, "pole_pairs", 10) == 0) {
-    const char* p = cmd + 10;
-    float pp = parse_float_token(p);
-    if (pp >= 1.0f && pp <= 20.0f) {
-      motor.pole_pairs = (int)pp;
-      DevSerial.print("ok: pole_pairs=");
-      DevSerial.println(motor.pole_pairs);
+  if (strncmp(cmd, "mode", 4) == 0) {
+    DevSerial.print("control_mode=");
+    switch (controlTable.data.control_mode) {
+      case MODE_IDLE: DevSerial.println("IDLE"); break;
+      case MODE_TRAP_POS: DevSerial.println("TRAP_POS"); break;
+      case MODE_DIRECT_POS: DevSerial.println("DIRECT_POS"); break;
+      case MODE_VELOCITY: DevSerial.println("VELOCITY"); break;
+      case MODE_TORQUE: DevSerial.println("TORQUE"); break;
+      default: DevSerial.println("UNKNOWN"); break;
     }
     return;
   }
 
-  // Set explicit zero electric angle: set_zero <angle> [dir]
-  if (strncmp(cmd, "set_zero", 8) == 0) {
-    const char* p = cmd + 8;
-    float z_ang = parse_float_token(p);
-    float dir_in = parse_float_token(p);
-    Direction dir = (dir_in < -0.5f) ? Direction::CCW : (dir_in > 0.5f ? Direction::CW : Direction::UNKNOWN);
-    if (dir != Direction::UNKNOWN) {
-      motor.sensor_direction = dir;
-    }
-    motor.zero_electric_angle = z_ang;
-    flashConfig.zero_electric_angle = z_ang;
-    flashConfig.sensor_direction = (int8_t)motor.sensor_direction;
-    flashConfig.calibrated = 1;
-    controlTable.data.calibrated = 1;
-    syncControlTableToConfig(flashConfig);
-    flashConfigSave(flashConfig);
-    if (controlTable.data.arm_state == 1) {
-      digitalWrite(DRV_SLEEP, HIGH);
-      motor.enable();
-    }
-    DevSerial.print("ok: zero_ang=");
-    DevSerial.print(motor.zero_electric_angle, 4);
-    DevSerial.print(" dir=");
-    DevSerial.println((int)motor.sensor_direction);
+  if (strcmp(cmd, "status") == 0) {
+    DevSerial.print("arm_state=");
+    DevSerial.println(controlTable.data.arm_state);
+    DevSerial.print("calibrated=");
+    DevSerial.println(controlTable.data.calibrated);
+    DevSerial.print("error_code=");
+    DevSerial.println(controlTable.data.error_code);
     return;
   }
 
-  // Toggle telemetry
-  if (strncmp(cmd, "telem", 5) == 0) {
-    const char* p = cmd + 5;
-    float en = parse_float_token(p);
-    telemetry_enabled = (en > 0.5f);
-    DevSerial.print("ok: telemetry=");
-    DevSerial.println(telemetry_enabled ? "1" : "0");
+  if (strcmp(cmd, "i2c") == 0) {
+    DevSerial.print("i2c_addr=0x");
+    if (controlTable.data.i2c_addr < 0x10) DevSerial.print("0");
+    DevSerial.println(controlTable.data.i2c_addr, HEX);
     return;
   }
 
-  // Toggle plotter mode
-  if (strncmp(cmd, "plotter", 7) == 0) {
-    const char* p = cmd + 7;
-    float en = parse_float_token(p);
-    plotter_mode = (en > 0.5f);
-    DevSerial.print("ok: plotter=");
-    DevSerial.println(plotter_mode ? "1" : "0");
+  if (strcmp(cmd, "flash") == 0) {
+    DevSerial.print("flash_loaded=");
+    DevSerial.println("no");
+    DevSerial.print("flash calibrated=");
+    DevSerial.println(flashConfig.calibrated);
+    DevSerial.print("flash pos_kp=");
+    DevSerial.println(flashConfig.pos_kp, 3);
     return;
   }
 
   if (strcmp(cmd, "help") == 0 || strcmp(cmd, "?") == 0) {
-    DevSerial.println("cmds: q,p,v,t,arm,disarm,zero,home,calib,gain_pos,lim_volt,open,test,stiction,save,r");
+    DevSerial.println("Commands:");
+    DevSerial.println("  arm / disarm / zero / home");
+    DevSerial.println("  vel<val> acc<val> kp<val> ki<val> kd<val> volt<val> off<val>");
+    DevSerial.println("  traj<pos> dpos<pos> velc<vel> trq<effort>");
+    DevSerial.println("  mode / status / i2c / flash");
+    DevSerial.println("  s / save / load / erase / ~ / r / 0xF0");
     return;
   }
 
-  DevSerial.print("err: unknown command '");
-  DevSerial.print(cmd);
-  DevSerial.println("' (type 'help' for commands)");
+  DevSerial.print("unknown command: ");
+  DevSerial.println(cmd);
+}
+
+static void emitTelemetry() {
+  uint32_t now_ms = millis();
+  if (!telemetry_enabled) {
+    last_telemetry_ms = now_ms;
+    return;
+  }
+
+  uint32_t iters_since = g_loopIterations - last_loop_iters;
+  uint32_t dt_ms = now_ms - last_telemetry_ms;
+  float loop_hz = 0.0f;
+  if (dt_ms > 0 && iters_since > 0) {
+    loop_hz = (float)iters_since / ((float)dt_ms / 1000.0f);
+  }
+  last_telemetry_ms = now_ms;
+  last_loop_iters = g_loopIterations;
+
+  if (plotter_mode) {
+    DevSerial.print("~{");
+    DevSerial.print(controlTable.data.present_out_pos, 4);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.present_out_vel, 4);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.present_torque_iq, 4);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.present_mot_pos, 4);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.present_mot_vel, 4);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.target_pos, 4);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.target_vel, 4);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.target_effort, 4);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.error_code);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.arm_state);
+    DevSerial.print(",");
+    DevSerial.print(controlTable.data.calibrated);
+    DevSerial.print(",");
+    DevSerial.print(loop_hz, 2);
+    DevSerial.println("}");
+    return;
+  }
+
+  DevSerial.print("out_pos=");
+  DevSerial.print(controlTable.data.present_out_pos, 4);
+  DevSerial.print(" out_vel=");
+  DevSerial.print(controlTable.data.present_out_vel, 4);
+  DevSerial.print(" Iq_est=");
+  DevSerial.print(controlTable.data.present_torque_iq, 4);
+  DevSerial.print(" mot_pos=");
+  DevSerial.print(controlTable.data.present_mot_pos, 4);
+  DevSerial.print(" mot_vel=");
+  DevSerial.print(controlTable.data.present_mot_vel, 4);
+  DevSerial.print(" target_pos=");
+  DevSerial.print(controlTable.data.target_pos, 4);
+  DevSerial.print(" target_vel=");
+  DevSerial.print(controlTable.data.target_vel, 4);
+  DevSerial.print(" target_effort=");
+  DevSerial.print(controlTable.data.target_effort, 4);
+  DevSerial.print(" err=");
+  DevSerial.print(controlTable.data.error_code);
+  DevSerial.print(" armed=");
+  DevSerial.print(controlTable.data.arm_state);
+  DevSerial.print(" cal=");
+  DevSerial.print(controlTable.data.calibrated);
+  DevSerial.print(" loop_hz=");
+  DevSerial.println(loop_hz, 2);
+}
+
+static void processTextLine(char* line) {
+  if (!line || !*line) return;
+  char* end = line + strlen(line);
+  while (end > line && isspace((unsigned char)*(end - 1))) end--;
+  *end = '\0';
+  if (!*line) return;
+  if (line[0] == '#' || line[0] == '//') return;
+  handleCommand(line);
+}
+
+static void processBinaryFrame(const uint8_t* payload, uint8_t len) {
+  if (len < 2) return;
+  uint8_t frame_type = payload[0];
+  uint8_t payload_len = len - 1;
+
+  if (frame_type == 0x42) {
+    if (payload_len < 16) return;
+    const uint8_t* p = payload + 1;
+    float out_pos, out_vel, iq, mot_pos, mot_vel, vbus, temp;
+    memcpy(&out_pos, p, 4); p += 4;
+    memcpy(&out_vel, p, 4); p += 4;
+    memcpy(&iq, p, 4); p += 4;
+    memcpy(&mot_pos, p, 4); p += 4;
+    memcpy(&mot_vel, p, 4); p += 4;
+    memcpy(&vbus, p, 4); p += 4;
+    memcpy(&temp, p, 4);
+    controlTable.data.present_out_pos = out_pos;
+    controlTable.data.present_out_vel = out_vel;
+    controlTable.data.present_torque_iq = iq;
+    controlTable.data.present_mot_pos = mot_pos;
+    controlTable.data.present_mot_vel = mot_vel;
+    controlTable.data.present_vbus = vbus;
+    controlTable.data.present_temp = temp;
+    return;
+  }
+
+  if (frame_type == 0x43) {
+    if (payload_len < 4) return;
+    const uint8_t* p = payload + 1;
+    float vbus;
+    memcpy(&vbus, p, 4);
+    controlTable.data.present_vbus = vbus;
+    return;
+  }
+
+  if (frame_type == 0x52) {
+    if (payload_len < 4) return;
+    const uint8_t* p = payload + 1;
+    float value;
+    memcpy(&value, p, 4);
+    char varName[16];
+    size_t nameLen = payload_len - 4;
+    if (nameLen >= sizeof(varName)) nameLen = sizeof(varName) - 1;
+    memcpy(varName, p + 4, nameLen);
+    varName[nameLen] = '\0';
+    if (strcmp(varName, "vbus") == 0) {
+      controlTable.data.present_vbus = value;
+    } else if (strcmp(varName, "out_pos") == 0) {
+      controlTable.data.present_out_pos = value;
+    } else if (strcmp(varName, "out_vel") == 0) {
+      controlTable.data.present_out_vel = value;
+    } else if (strcmp(varName, "iq") == 0) {
+      controlTable.data.present_torque_iq = value;
+    } else if (strcmp(varName, "mot_pos") == 0) {
+      controlTable.data.present_mot_pos = value;
+    } else if (strcmp(varName, "mot_vel") == 0) {
+      controlTable.data.present_mot_vel = value;
+    }
+    return;
+  }
+
+  if (frame_type == 0x57) {
+    if (payload_len < 5) return;
+    const uint8_t* p = payload + 1;
+    float value;
+    memcpy(&value, p, 4);
+    char varName[16];
+    size_t nameLen = payload_len - 5;
+    if (nameLen >= sizeof(varName)) nameLen = sizeof(varName) - 1;
+    memcpy(varName, p + 5, nameLen);
+    varName[nameLen] = '\0';
+    if (strcmp(varName, "target_pos") == 0) {
+      controlTable.data.target_pos = value;
+      if (controlTable.data.control_mode == MODE_IDLE) {
+        controlTable.data.control_mode = MODE_TRAP_POS;
+      }
+    } else if (strcmp(varName, "target_vel") == 0) {
+      controlTable.data.target_vel = value;
+      if (controlTable.data.control_mode == MODE_IDLE) {
+        controlTable.data.control_mode = MODE_VELOCITY;
+      }
+    } else if (strcmp(varName, "target_effort") == 0) {
+      controlTable.data.target_effort = value;
+      if (controlTable.data.control_mode == MODE_IDLE) {
+        controlTable.data.control_mode = MODE_TORQUE;
+      }
+    }
+    return;
+  }
 }
 
 void commUartInit() {
-  Serial.setRx(PB7_ALT1);
-  Serial.setTx(PB6_ALT1);
-  Serial.begin(250000);
-
-  UART_HandleTypeDef *huart = Serial.getHandle();
-  if (huart) {
-    serial_t *sobj = (serial_t *)((char *)huart - offsetof(serial_t, handle));
-    uart_attach_rx_callback(sobj, emergency_rx_callback);
-  }
-
-  rxIdx = 0;
-  last_telemetry_ms = millis();
+  uart_init((serial_t*)&devSerialInstance, LOG_TX, PIN_SERIAL_RX, PIN_SERIAL_TX, 250000, emergency_rx_callback, 1024, 64);
+  DevSerial.println("\n=== Miniata Dual-Encoder Closed-Loop Servo ===");
+  DevSerial.println("MCU: STM32H503KBU6 | Gearbox: 21.15:1 | Motor: 1104 4300KV");
+  DevSerial.println("Power: 5V USB (Current <= 200 mA clamped)");
+  DevSerial.println("TX-only debug on PB4 (USART2_TX, AF13)");
+  DevSerial.println("Type 'help' for commands.");
 }
 
-void commUartUpdate(uint32_t now_ms) {
-  // Read incoming characters non-blockingly
-  while (DevSerial.available()) {
-    char c = DevSerial.read();
+void commUartTick() {
+  uint32_t now = millis();
 
-    // Instant Katapult trigger byte detection
-    if ((uint8_t)c == 0xF0) {
-      DevSerial.println("Rebooting to Katapult bootloader...");
-      DevSerial.flush();
-      controlTable.data.system_cmd = CMD_REBOOT_BOOTLOADER;
+  size_t n = DevSerial.available();
+  if (n > 0) {
+    size_t read_now = DevSerial.readBytes(rxBuf, n < sizeof(rxBuf) ? n : sizeof(rxBuf));
+    for (size_t i = 0; i < read_now; i++) {
+      uint8_t c = (uint8_t)rxBuf[i];
+      if (c == '\n' || c == '\r') {
+        if (rxIdx > 0) {
+          rxBuf[rxIdx] = '\0';
+          processTextLine(rxBuf);
+          rxIdx = 0;
+        }
+      } else if (!((c == '\t') || (c == ' '))) {
+        if (rxIdx < sizeof(rxBuf) - 1) {
+          rxBuf[rxIdx++] = (char)c;
+        }
+      }
+    }
+  }
+
+  if (DevSerial.peek() == 0xA5) {
+    uint8_t header[3];
+    size_t r = DevSerial.readBytes(header, 3);
+    if (r == 3) {
+      uint8_t frame_len = header[1];
+      if (frame_len > 0 && frame_len <= 255) {
+        uint8_t* payload = (uint8_t*)malloc(frame_len + 2);
+        if (payload) {
+          size_t pr = DevSerial.readBytes(payload, frame_len + 2);
+          if (pr == frame_len + 2) {
+            uint16_t crc_computed = (uint16_t)payload[frame_len] | ((uint16_t)payload[frame_len + 1] << 8);
+            uint16_t crc_expected = 0;
+            for (size_t i = 0; i < frame_len; i++) {
+              crc_expected ^= (uint16_t)payload[i] << 8;
+              for (int bit = 0; bit < 8; bit++) {
+                if (crc_expected & 0x8000) crc_expected = (crc_expected << 1) ^ 0x3D65;
+                else crc_expected = crc_expected << 1;
+              }
+            }
+            if (crc_computed == crc_expected) {
+              processBinaryFrame(payload, (uint8_t)frame_len);
+            }
+          }
+          free(payload);
+        }
+      }
       return;
     }
-
-    if (c == '\r' || c == '\n') {
-      if (rxIdx > 0) {
-        rxBuf[rxIdx] = '\0';
-        handleCommand(rxBuf);
-        rxIdx = 0;
-      }
-    } else if (rxIdx < sizeof(rxBuf) - 1) {
-      rxBuf[rxIdx++] = c;
-    }
   }
 
-  // Periodic Telemetry Streaming at 20 Hz (every 50 ms)
-  if (telemetry_enabled && (now_ms - last_telemetry_ms >= 50)) {
-    uint32_t telemetry_dt_ms = now_ms - last_telemetry_ms;
-    last_telemetry_ms = now_ms;
-
-    // Superloop rate over the telemetry window (integer Hz)
-    uint32_t loop_delta = g_loopIterations - last_loop_iters;
-    last_loop_iters = g_loopIterations;
-    uint32_t loop_hz = (telemetry_dt_ms > 0) ? (loop_delta * 1000u) / telemetry_dt_ms : 0u;
-
-    if (plotter_mode) {
-      // Arduino Serial Plotter CSV format: out_pos, target_pos, out_vel, mot_vel
-      DevSerial.print(controlTable.data.present_out_pos, 3);
-      DevSerial.print(",");
-      DevSerial.print(controlTable.data.target_pos, 3);
-      DevSerial.print(",");
-      DevSerial.print(controlTable.data.present_out_vel, 3);
-      DevSerial.print(",");
-      DevSerial.println(controlTable.data.present_mot_vel, 3);
-    } else {
-      // Lean key:value telemetry format
-      DevSerial.print("pos:");
-      DevSerial.print(controlTable.data.present_out_pos, 3);
-      DevSerial.print(" vel:");
-      DevSerial.print(controlTable.data.present_out_vel, 3);
-      DevSerial.print(" iq:");
-      DevSerial.print(controlTable.data.present_torque_iq, 3);
-      DevSerial.print(" mot:");
-      DevSerial.print(controlTable.data.present_mot_pos, 3);
-      DevSerial.print(" mvel:");
-      DevSerial.print(controlTable.data.present_mot_vel, 2);
-      DevSerial.print(" arm:");
-      DevSerial.print(controlTable.data.arm_state);
-      DevSerial.print(" lhz:");
-      DevSerial.println(loop_hz);
-    }
+  if (telemetry_enabled && now - last_telemetry_ms >= 100) {
+    emitTelemetry();
   }
+}
+
+uint8_t commUartReadRegister(uint8_t reg, void* dest, uint8_t len) {
+  return controlTable.readRegister(reg, dest, len) ? 0 : 1;
+}
+
+uint8_t commUartWriteRegister(uint8_t reg, const void* src, uint8_t len) {
+  return controlTable.writeRegister(reg, src, len) ? 0 : 1;
 }

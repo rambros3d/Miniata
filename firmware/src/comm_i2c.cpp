@@ -1,73 +1,187 @@
 #include "comm_i2c.h"
 #include "control_table.h"
-
-#if defined(COMM_MODE_I2C)
 #include <Wire.h>
+#include <string.h>
 
-// STM32H503 I2C1 on PB7 (SDA) and PB6 (SCL)
-static TwoWire WireSlave(PB7, PB6);
-static volatile uint8_t active_reg = 0x20; // Default read pointer to burst telemetry block
+#define I2C_ADDR_BASE 0x08
 
-static void onI2CReceive(int num_bytes) {
-  if (num_bytes <= 0) return;
+static volatile bool i2c_poll_wake_requested = false;
 
-  uint8_t first_byte = WireSlave.read();
-
-  // Instant soft-reset detection
-  if (first_byte == 0xF0) {
-    controlTable.data.system_cmd = CMD_REBOOT_BOOTLOADER;
-    return;
-  }
-
-  active_reg = first_byte;
-
-  // If payload bytes follow, write into control table
-  if (num_bytes > 1) {
-    uint8_t write_buf[64];
-    uint8_t count = 0;
-    while (WireSlave.available() && count < sizeof(write_buf)) {
-      write_buf[count++] = WireSlave.read();
-    }
-    controlTable.writeRegister(active_reg, write_buf, count);
-  }
+static void onI2CReceive(int numBytes) {
+  (void)numBytes;
+  i2c_poll_wake_requested = true;
 }
 
 static void onI2CRequest() {
-  if (active_reg >= sizeof(ControlTableData)) {
-    WireSlave.write(0xFF);
-    return;
+}
+
+void commI2cInit(uint8_t i2c_addr) {
+  Wire.begin(i2c_addr);
+  Wire.onReceive(onI2CReceive);
+  Wire.onRequest(onI2CRequest);
+}
+
+uint8_t commI2cReadRegister(uint8_t reg, void* dest, uint8_t len) {
+  return controlTable.readRegister(reg, dest, len) ? 0 : 1;
+}
+
+uint8_t commI2cWriteRegister(uint8_t reg, const void* src, uint8_t len) {
+  return controlTable.writeRegister(reg, src, len) ? 0 : 1;
+}
+
+uint8_t commI2cHandleBurstRead(uint8_t start_reg, uint8_t* regs, uint8_t reg_count, uint8_t* dest, uint8_t total_dest_len) {
+  if (dest == nullptr || regs == nullptr || reg_count == 0 || total_dest_len == 0) return 1;
+  if (start_reg + reg_count > CONTROL_TABLE_SIZE) return 1;
+
+  uint8_t offset = 0;
+  for (uint8_t i = 0; i < reg_count; i++) {
+    uint8_t reg = regs[i];
+    if (reg >= CONTROL_TABLE_SIZE) return 1;
+    if (offset >= total_dest_len) return 1;
+
+    uint8_t reg_size = 1;
+    if (reg >= REG_TARGET_POS && reg <= REG_PRESENT_MOT_VEL) {
+      reg_size = 4;
+    }
+
+    if (reg_size == 4) {
+      if (offset + 4 > total_dest_len) return 1;
+      float value = 0.0f;
+      if (!controlTable.readRegister(reg, &value, 4)) return 1;
+      memcpy(dest + offset, &value, 4);
+      offset += 4;
+    } else {
+      uint8_t value = 0;
+      if (!controlTable.readRegister(reg, &value, 1)) return 1;
+      dest[offset++] = value;
+    }
   }
 
-  // If burst telemetry block requested at 0x20, write 16 bytes:
-  // PRESENT_OUT_POS, PRESENT_OUT_VEL, PRESENT_TORQUE_IQ, PRESENT_MOT_POS
-  if (active_reg == REG_PRESENT_OUT_POS) {
-    WireSlave.write(controlTable.rawData() + REG_PRESENT_OUT_POS, 16);
-  } else {
-    // Send single register or remaining data
-    uint8_t remaining = sizeof(ControlTableData) - active_reg;
-    uint8_t send_len = (remaining > 16) ? 16 : remaining;
-    WireSlave.write(controlTable.rawData() + active_reg, send_len);
+  return (offset == total_dest_len) ? 0 : 1;
+}
+
+void commI2cTask() {
+  if (!i2c_poll_wake_requested) return;
+  i2c_poll_wake_requested = false;
+
+  if (Wire.available() >= 1) {
+    uint8_t reg = Wire.read();
+
+    if (reg == 0xFF) {
+      uint8_t count = Wire.available() ? Wire.read() : 0;
+      if (count == 0 || count > 12) {
+        Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+        Wire.write(0xFF);
+        Wire.write(0);
+        Wire.endTransmission();
+        return;
+      }
+      uint8_t regs[12];
+      for (uint8_t i = 0; i < count; i++) {
+        if (Wire.available() < 1) return;
+        regs[i] = Wire.read();
+      }
+
+      uint8_t total_len = 0;
+      for (uint8_t i = 0; i < count; i++) {
+        uint8_t r = regs[i];
+        if (r >= CONTROL_TABLE_SIZE) {
+          Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+          Wire.write(0xFF);
+          Wire.write(0);
+          Wire.endTransmission();
+          return;
+        }
+        if (r >= REG_TARGET_POS && r <= REG_PRESENT_MOT_VEL) {
+          total_len += 4;
+        } else if (r == REG_DEVICE_ID || r == REG_I2C_ADDR || r == REG_CONTROL_MODE ||
+                   r == REG_ERROR_CODE || r == REG_ARM_STATE || r == REG_CALIBRATED) {
+          total_len += 1;
+        } else {
+          Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+          Wire.write(0xFF);
+          Wire.write(0);
+          Wire.endTransmission();
+          return;
+        }
+      }
+
+      Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+      Wire.write(0xFF);
+      Wire.write(count);
+      for (uint8_t i = 0; i < count; i++) {
+        Wire.write(regs[i]);
+      }
+      Wire.endTransmission();
+
+      uint8_t dest[48];
+      uint8_t err = commI2cHandleBurstRead(0, regs, count, dest, total_len);
+      if (err == 0) {
+        Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+        Wire.write(0xFF);
+        Wire.write(0x80);
+        Wire.write(count);
+        for (uint8_t i = 0; i < count; i++) {
+          Wire.write(regs[i]);
+        }
+        Wire.endTransmission();
+
+        uint8_t offset = 0;
+        for (uint8_t i = 0; i < count; i++) {
+          uint8_t r = regs[i];
+          if (r >= REG_TARGET_POS && r <= REG_PRESENT_MOT_VEL) {
+            Wire.write((uint8_t*)(dest + offset), 4);
+            offset += 4;
+          } else {
+            Wire.write(dest[offset++]);
+          }
+        }
+      }
+      return;
+    }
+
+    if (reg >= CONTROL_TABLE_SIZE) {
+      Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+      Wire.write(reg);
+      uint8_t zero = 0;
+      Wire.write(zero);
+      Wire.endTransmission();
+      return;
+    }
+
+    uint8_t reg_size = 1;
+    if (reg >= REG_TARGET_POS && reg <= REG_PRESENT_MOT_VEL) {
+      reg_size = 4;
+    }
+
+    if (reg_size == 4) {
+      float value = 0.0f;
+      if (!controlTable.readRegister(reg, &value, 4)) {
+        Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+        Wire.write(reg);
+        uint8_t zero = 0;
+        Wire.write(zero);
+        Wire.endTransmission();
+        return;
+      }
+      Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+      Wire.write(reg);
+      Wire.write((uint8_t*)&value, 4);
+      Wire.endTransmission();
+    } else {
+      uint8_t value = 0;
+      if (!controlTable.readRegister(reg, &value, 1)) {
+        Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+        Wire.write(reg);
+        uint8_t zero = 0;
+        Wire.write(zero);
+        Wire.endTransmission();
+        return;
+      }
+      Wire.beginTransmission(I2C_ADDR_BASE + controlTable.data.i2c_addr);
+      Wire.write(reg);
+      Wire.write(value);
+      Wire.endTransmission();
+    }
   }
 }
-
-void commI2cInit(uint8_t addr) {
-  WireSlave.begin(addr);
-  WireSlave.onReceive(onI2CReceive);
-  WireSlave.onRequest(onI2CRequest);
-}
-
-void commI2cUpdate() {
-  // TwoWire slave events are interrupt-driven in stm32duino
-}
-
-#else
-
-// Stubs when building in UART mode
-void commI2cInit(uint8_t addr) {
-  (void)addr;
-}
-
-void commI2cUpdate() {
-}
-
-#endif

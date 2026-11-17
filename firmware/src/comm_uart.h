@@ -1,11 +1,17 @@
-#ifndef __MINIATA_COMM_UART_H__
-#define __MINIATA_COMM_UART_H__
+#pragma once
 
+#include <stdint.h>
 #include <Arduino.h>
 
-#define DevSerial Serial
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-void commUartInit();
-void commUartUpdate(uint32_t now_ms);
+void commUartInit(void);
+void commUartTick(void);
+uint8_t commUartReadRegister(uint8_t reg, void* dest, uint8_t len);
+uint8_t commUartWriteRegister(uint8_t reg, const void* src, uint8_t len);
 
-#endif // __MINIATA_COMM_UART_H__
+#ifdef __cplusplus
+}
+#endif

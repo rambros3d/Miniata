@@ -1,9 +1,17 @@
-#ifndef __MINIATA_COMM_I2C_H__
-#define __MINIATA_COMM_I2C_H__
+#pragma once
 
+#include <stdint.h>
 #include <Arduino.h>
 
-void commI2cInit(uint8_t addr = 0x30);
-void commI2cUpdate();
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-#endif // __MINIATA_COMM_I2C_H__
+void commI2cInit(uint8_t i2c_addr);
+uint8_t commI2cReadRegister(uint8_t reg, void* dest, uint8_t len);
+uint8_t commI2cWriteRegister(uint8_t reg, const void* src, uint8_t len);
+uint8_t commI2cHandleBurstRead(uint8_t start_reg, uint8_t* regs, uint8_t reg_count, uint8_t* dest, uint8_t total_dest_len);
+
+#ifdef __cplusplus
+}
+#endif

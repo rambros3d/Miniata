@@ -19,6 +19,7 @@
 #define REG_TARGET_EFFORT      0x10 // float: Target effort/voltage (V)
 #define REG_VEL_MAX            0x14 // float: Max profile velocity (rad/s)
 #define REG_ACC_MAX            0x18 // float: Max profile acceleration (rad/s^2)
+#define REG_RESERVED_1C        0x1C // float: reserved
 
 // Burst Telemetry Block (16 bytes starting at 0x20)
 #define REG_PRESENT_OUT_POS    0x20 // float: Unwrapped output horn angle (rad)
@@ -120,7 +121,7 @@ public:
 
   // Multi-turn unwrapping for output encoder (Task 1.2)
   void updateOutEncoder(float raw_angle_rad, uint32_t timestamp_us);
-  float getUnwrappedOutAngle() const { return data.present_out_pos; }
+  float getUnwrappedOutAngle() const;
   void setZeroPosition();
 
   // Telemetry updates (Task 1.3)

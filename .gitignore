@@ -1,14 +1,18 @@
 .*/
 !.github/
 
+test-*/
+
 # Vendored clones — see README "Vendored libraries and firmware"
-simplefoc-firmware/
-simplefoc-drivers/
+simplefoc*/
 
 # PlatformIO & build outputs
 firmware/.pio/
 test-firmware/.pio/
-katapult/out/
+out/
+
+# Dependencies
+node_modules/
 
 # Python cache
 __pycache__/
