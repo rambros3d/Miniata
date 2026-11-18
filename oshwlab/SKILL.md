@@ -46,11 +46,12 @@ The root `README.md` must strictly follow this order of sections:
 
 #### Section 1: Overview
 - Must be a single opening paragraph directly beneath the project title.
-- States the primary identity of the project, its core problem statement, target applications, and the main architectural highlight (e.g., target MCU, power topology, control paradigm).
+- States the primary identity of the project, its core problem statement, target applications, and the main architectural highlight (e.g., target MCU, power topology, control paradigm) using neutral, professional engineering language.
 
 #### Section 2: Key Features
-- Bulleted list of 5 to 8 high-impact technical features.
-- Emphasizes computing core, power stages, sensor interfaces, host bus capabilities, and form factor.
+- Bulleted list of 5 to 8 key functional technical specifications.
+- Use direct functional labels (e.g. `Microcontroller`, `Power Stage`, `Sensor Interface`, `Host Bus`, `Form Factor`) rather than promotional banners (e.g. avoid `High-Performance Compute`, `Ultra-Compact Form Factor`).
+- Emphasizes computing core, power stages, sensor interfaces, host bus capabilities, and form factor objectively.
 
 #### Section 3: Hardware Specifications
 - **Specifications Table**: Concise table listing core parameters (MCU, input voltage, power stage, sensors, host communication, programming interface).
@@ -69,20 +70,21 @@ The root `README.md` must strictly follow this order of sections:
   - Tables divided into logical functional groups: Power Stage / Actuation, Sensors, Analog Telemetry, Host Bus / Debug / Indicators.
   - Columns: `Signal Name`, `MCU Pin`, `Peripheral / Alternate Function`, `Role / Description`.
 
-#### Section 6: Mechanical Assembly
+#### Section 5: Mechanical Assembly
 - Direct link to `mechanical/` (or the GitHub CAD directory).
 - Kinematic specifications, reduction ratios, signs, and physical design notes.
 
-#### Section 7: Firmware & Control System
+#### Section 6: Firmware & Control System
 - **Source Link**: Must contain a direct link to the `firmware/` directory and corresponding GitHub path.
 - **Control Strategy**: Summary of control loops, commutation math, PID cascades, or state machines. Include compact Mermaid diagram if applicable.
 - **Bootloader & Upload**: Instructions for flashing the target board, including bootloader profiles (UART, I2C, USB, SWD), soft-reset mechanisms, and CLI commands.
 
-#### Section 8: EasyEDA Spark Sponsorship (Conditional)
-Include this section **only** if the project was sponsored by the OSHWLab Spark campaign:
+#### Section 7: EasyEDA Spark Sponsorship (Conditional)
+Include this section **only** if the project was sponsored by the OSHWLab Spark campaign.
+
+> **Note**: Do not include a text heading (such as `## EasyEDA Spark`) above this section. The animated `spark.gif` banner itself functions as the visual section header.
 
 ```markdown
-
 ![EasyEDA Spark](https://raw.githubusercontent.com/<owner>/<repo>/main/oshwlab/assets/spark.gif)
 
 ![Spark PCB Boards](https://raw.githubusercontent.com/<owner>/<repo>/main/oshwlab/assets/spark-pcb.jpg)
@@ -109,7 +111,7 @@ Project was completed in [Month YYYY].
 
 ---
 
-## 3. Repository Discovery & Audit Procedure
+## 4. Repository Discovery & Audit Procedure
 
 When applying this skill to any target repository, follow this execution sequence:
 
@@ -134,8 +136,15 @@ When applying this skill to any target repository, follow this execution sequenc
 
 ---
 
-## 4. Guardrails & Style Rules
+## 5. Guardrails & Style Rules
 
+- **Strict Repository Scope Boundary**: Only inspect, read, copy, or reference files located within the current target repository root. NEVER access external directories, search unrelated project folders, or import 3D models, renders, or metadata from outside the repository boundaries. All documentation, pinouts, firmware facts, and assets must be sourced strictly from within the target repository itself.
+- **Professional Engineering Tone (Zero Hype)**:
+  - Maintain an objective, concise, and professional engineering tone across all sections, tables, and diagrams.
+  - **Prohibit Promotional Hype & Superlatives**: Never use exaggerated or promotional buzzwords such as "ultra-compact", "high-performance", "versatile", "smart", "blazing", "revolutionary", "seamless", "effortless", "cutting-edge", or "game-changing".
+  - **Factual Technical Descriptors**: State exact part numbers, measured parameters, electrical ratings, clock frequencies, tolerances, and operational facts plainly and accurately.
+  - **Functional Feature Labels**: Use clear functional category labels (e.g. `Microcontroller`, `Motor Driver Stage`, `Position Sensing Interface`, `Host Bus Topology`, `Form Factor`) rather than promotional banners (e.g. avoid `High-Performance Compute`, `Ultra-Compact Form Factor`).
+- **Generous Tables & Diagrams**: Use structured Markdown tables and Mermaid diagrams generously across all technical sections whenever they improve clarity. High-density reference tables (logic truth tables, pinout mappings, electrical characteristics, register maps) and diagrams (bus topologies, cascaded control loops, state machines) should be prioritized over dense prose.
 - **Zero Emojis**: Emojis must never be used anywhere in UI text, code, documentation, tables, logs, or commit messages. Use clean, standardized technical text labels.
 - **Compact Diagram Width**: Avoid horizontal `flowchart LR` layouts spanning more than 3 columns. Use `flowchart TD` with compact subgraphs.
 - **LaTeX Math KaTeX**: Use KaTeX syntax (`$inline$` or `$$display$$`) for mathematical relations, gear reductions, and formulas.

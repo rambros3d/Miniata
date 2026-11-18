@@ -1,27 +1,27 @@
-# Miniata - Ultra-Compact BLDC Smart Servo with Dual Absolute Encoders
+# Miniata - BLDC Servo Actuator with Dual Absolute Encoders
 
 ![Miniata 3D Perspective](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/3d-pers.png)
 
-Miniata is an open-source, ultra-compact brushless DC (BLDC) smart servo actuator engineered for high-performance robotic joints, precision pan-tilt gimbals, and miniature robotic limbs.
+Miniata is an open-source brushless DC (BLDC) servo actuator designed for robotic joints, pan-tilt mechanisms, and miniature actuators.
 
-Built around an STM32H503KBU6 (Arm Cortex-M33 running at 250 MHz) and a Texas Instruments DRV8311H 3-phase gate driver, Miniata integrates Field-Oriented Control (FOC) commutated by a motor-shaft magnetic encoder and closed-loop output position tracking via a second output-shaft encoder to achieve low-backlash absolute positioning, quiet actuation, and dynamic torque control.
+Built around an STM32H503KBU6 (Arm Cortex-M33, up to 250 MHz) and a Texas Instruments DRV8311H 3-phase gate driver, Miniata implements Field-Oriented Control (FOC) using a motor-shaft magnetic encoder for commutation and an output-shaft magnetic encoder for direct load position tracking, compensating for gearbox backlash.
 
 ---
 
 ## Key Features
 
-- **High-Performance Compute**: STM32H503KBU6 (Arm Cortex-M33 @ 250 MHz, 128 KB Flash, 32 KB SRAM, UFQFPN-32).
-- **Integrated Power Stage**: TI DRV8311HRRWR 3-phase motor driver with integrated power MOSFETs, 5 A peak current capability, and built-in current-sense amplifiers (CSAs).
-- **Dual 14-Bit Magnetic Encoders**: Two MagnTek MT6701QT sensors communicating over a shared high-speed SPI2 SSI bus (8 MHz+).
-  - **Encoder 1 (Motor Shaft)**: High-speed electrical angle tracking for smooth FOC commutation and velocity feedback.
-  - **Encoder 2 (Output Shaft)**: Absolute position tracking directly on the servo horn, eliminating gearbox backlash and gear tooth wear errors.
-- **Precision Kinematics**: Custom compound reduction with an exact ratio of **21.1538461 : 1** ($275 / 13$).
-- **Multi-Protocol Host Bus**: Flexible interface on PB6 / PB7 supporting high-speed **I2C / I3C** target mode (production, address `0x30`) or **USART1** (development / telemetry, 250,000 baud).
-- **Zero-Touch Bootloader**: Katapult bootloader supporting in-application software reboot and firmware flashing without needing a physical reset switch.
-- **Integrated Telemetry**:
-  - 3-phase low-side current shunt amplification for FOC torque control.
-  - AM32-style phase BEMF divider network with virtual neutral reference for optional sensorless operation.
-- **Ultra-Compact Form Factor**: Circular PCB engineered to fit inside a lightweight 3D-printable servo housing.
+- **Microcontroller**: STM32H503KBU6 (Arm Cortex-M33 @ 250 MHz, 128 KB Flash, 32 KB SRAM, UFQFPN-32).
+- **Integrated Power Stage**: TI DRV8311HRRWR 3-phase motor driver with integrated MOSFETs, 5 A peak current capability, and internal current-sense amplifiers (CSAs).
+- **Dual 14-Bit Magnetic Encoders**: Two MagnTek MT6701QT sensors interfaced over a shared SPI2 SSI bus (8 MHz).
+  - **Encoder 1 (Motor Shaft)**: Electrical angle measurement for FOC commutation and velocity estimation.
+  - **Encoder 2 (Output Shaft)**: Absolute position measurement at the output horn, decoupling backlash and gear wear from output tracking.
+- **Gearbox Kinematics**: Compound reduction gearbox with a ratio of **21.1538461 : 1** ($275 / 13$).
+- **Host Communication**: Configurable interface on `PB6` / `PB7` supporting **I2C / I3C** target mode (production, address `0x30`) or **USART1** (development / telemetry, 250,000 baud).
+- **Bootloader**: Katapult bootloader supporting in-application software reset and bus-based firmware updates.
+- **Telemetry Subsystem**:
+  - 3-phase low-side current sense amplifier outputs for FOC torque control.
+  - Phase BEMF resistor divider network with virtual neutral reference for sensorless state detection.
+- **Form Factor**: Circular PCB (28 mm diameter) designed for integration inside a 3D-printed servo housing.
 
 ---
 
@@ -209,8 +209,6 @@ The board does not have a physical reset button. Firmware uploads and updates ar
    - Firmware disarms drivers, writes the signature `0x5984E3FA6CA1589BULL` to `0x20007FF8`, and triggers `NVIC_SystemReset()`. On reboot, Katapult detects the signature and remains in bootloader mode.
 
 ---
-
-## EasyEDA Spark
 
 ![EasyEDA Spark](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/spark.gif)
 
