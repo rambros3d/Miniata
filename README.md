@@ -154,7 +154,9 @@ Miniata uses custom 3D-printable mechanical housings and fixtures located in [me
 
 ## Firmware & Control System
 
-Firmware source files and build configurations are located in the [firmware/](https://github.com/rambros3d/Miniata/tree/main/firmware) directory.
+Firmware source files and build configurations are provided in:
+- [firmware-barefoc/](firmware-barefoc/): Primary BareFOC Rust implementation (async Embassy runtime, BareFOC FOC engine, register-based multibus control table, dual MT6701 SSI encoders, DRV8311 driver).
+- [firmware-simplefoc/](firmware-simplefoc/): Legacy SimpleFOC C++ implementation (PlatformIO, SimpleFOC commutation loop).
 
 ### Cascaded Control Pipeline
 

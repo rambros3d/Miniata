@@ -79,7 +79,8 @@ This document records persistent hardware configurations, developer workflows, a
 
 ## 3. Directory Conventions
 
-- `firmware/`: Authoritative production firmware project (SimpleFOC motor control + dual MT6701 SSI encoders).
+- `firmware-barefoc/`: Authoritative BareFOC Rust firmware project for Miniata (dual MT6701 SSI encoders, DRV8311 gate driver, I2C / UART control table).
+- `firmware-simplefoc/`: Legacy SimpleFOC C++ firmware project (SimpleFOC motor control + dual MT6701 SSI encoders).
 - `test-firmware/`: Authoritative hardware diagnostic tests and compiled bootloader binaries (`katapult_i2c.bin`, `katapult_i3c.bin`, `katapult_i3c_fallback.bin`, `katapult_uart.bin`).
 
 ---

@@ -1,0 +1,6 @@
+[build]
+target = "thumbv8m.main-none-eabihf"
+
+[unstable]
+# required for embassy-stm32 time-driver-any + unstable-pac
+build-std = ["std", "panic_abort"]
