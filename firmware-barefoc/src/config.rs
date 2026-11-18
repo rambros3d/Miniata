@@ -101,7 +101,8 @@ impl FlashConfigData {
 
     /// Re-derive and store the checksum from this record's serialization.
     pub fn update_checksum(&mut self) {
-        self.checksum = Self::compute_checksum(&self.to_bytes_raw());
+        let raw = self.to_bytes_raw();
+        self.checksum = Self::compute_checksum(&raw[..60]);
     }
 
     /// Validate magic, version, and checksum against a raw 64-byte record.

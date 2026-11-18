@@ -104,12 +104,12 @@ use barefoc::math::{_2PI, _SQRT3_2, normalize_angle, sincos, NOT_SET};
 use barefoc::drivers::bldc_3pwm::BLDCDriver3PWM;
 use barefoc::traits::driver::{BLDCDriver, FOCDriver};
 use barefoc::traits::sensor::Sensor;
-use barefoc_kinematics::actuator::MotorControl;
+use barefoc::kinematics::actuator::MotorControl;
 #[cfg(not(feature = "uart"))]
 use barefoc_multibus::transport::RegServer;
 #[cfg(not(feature = "uart"))]
 use barefoc_stm32::bus_target_i2c::{I2cTargetRegs, Stm32I2cTarget};
-use barefoc_kinematics::{Actuator1DOF, LinearGear};
+use barefoc::kinematics::{Actuator1DOF, LinearGear};
 use drv83xx_rs::{Drv8311CsaGain, Drv8311HDriver3PWM};
 use mt6xxx_rs::{Mt6701, SpiMode};
 
@@ -1588,6 +1588,7 @@ async fn main(_spawner: Spawner) {
 
             if mt.fault_flag {
                 rprintln!("[WARN] encoder CRC exhausted");
+                mot_enc.clear_fault();
             }
 
             // Output-encoder / joint telemetry (always emitted so the host

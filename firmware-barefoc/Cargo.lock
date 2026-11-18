@@ -59,14 +59,6 @@ name = "barefoc-boot"
 version = "0.1.0"
 
 [[package]]
-name = "barefoc-kinematics"
-version = "0.1.0"
-dependencies = [
- "barefoc",
- "libm",
-]
-
-[[package]]
 name = "barefoc-multibus"
 version = "0.1.0"
 dependencies = [
@@ -600,7 +592,6 @@ name = "miniata_barefoc"
 version = "0.1.0"
 dependencies = [
  "barefoc",
- "barefoc-kinematics",
  "barefoc-multibus",
  "barefoc-stm32",
  "cortex-m",
