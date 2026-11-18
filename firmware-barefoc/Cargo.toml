@@ -8,9 +8,9 @@ license = "MIT"
 embassy-executor = { git = "https://github.com/embassy-rs/embassy", rev = "24e2f68a94e3840d4c0fc197addd161fcb71306c", features = ["platform-cortex-m", "executor-thread"] }
 embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "24e2f68a94e3840d4c0fc197addd161fcb71306c", features = ["generic-queue-64"] }
 embassy-stm32 = { git = "https://github.com/embassy-rs/embassy", rev = "24e2f68a94e3840d4c0fc197addd161fcb71306c", features = ["stm32h503kb", "time-driver-any", "unstable-pac"] }
-barefoc = { path = "../../bareFOC/barefoc", default-features = false, features = ["kinematics"] }
+barefoc = { path = "../../bareFOC/bareFOC", default-features = false, features = ["kinematics"] }
 barefoc-stm32 = { path = "../../bareFOC/barefoc-hal/barefoc-stm32", default-features = false, features = ["katapult", "stm32h5", "multibus"] }
-barefoc-multibus = { path = "../../bareFOC/barefoc-drivers/barefoc-multibus", default-features = false }
+barefoc-multibus = { path = "../../bareFOC/barefoc-comms/barefoc-multibus", default-features = false }
 mt6xxx-rs = { path = "../../bareFOC/barefoc-drivers/mt6xxx-rs", default-features = false, features = ["barefoc"] }
 drv83xx-rs = { path = "../../bareFOC/barefoc-drivers/drv83xx-rs", default-features = false, features = ["barefoc"] }
 embedded-hal = "1.0"
