@@ -64,16 +64,12 @@ This document records persistent hardware configurations, developer workflows, a
   - Phase A: PWM `INH_A` = **`PB5`** (`TIM1_CH3`, AF1) | Enable `INL_A` = **`PB1`** (GPIO Output)
   - Phase B: PWM `INH_B` = **`PA9`** (`TIM1_CH2`, AF1) | Enable `INL_B` = **`PB0`** (GPIO Output)
   - Phase C: PWM `INH_C` = **`PA8`** (`TIM1_CH1`, AF1) | Enable `INL_C` = **`PA7`** (GPIO Output)
-- **Power & Current Safety**:
+- **Motor & pole pairs**:
   - Connected motor: **1104 4300KV drone motor**, **12N14P = 7 pole pairs** (12 stator slots, 14 rotor magnets).
     - Measured on the bench: one electrical turn advances the rotor by $\Delta\theta_m \approx 0.8904$ rad, so $PP = 2\pi / 0.8904 = 7.06$. The `pp` command re-measures this; `pole_pairs` is persisted in Sector 15.
     - Earlier documentation said 6 pole pairs — that is wrong and must not be reintroduced. It matters twice: it scales the electrical frequency ($f_{elec} = \omega_{rotor} \cdot PP / 2\pi$) and it sets the commutation ceiling.
-  - Internal winding resistance is very low ($\approx 0.50\,\Omega\text{--}0.60\,\Omega$ phase). Stationary current is simply $I = V/R$, so the voltage limit is a current limit in disguise. The DRV8311's overcurrent comparator trips cycle-by-cycle at $\approx 3.2\text{ A}$ — a stationary command above roughly 1.6 V sits on that rail, whines audibly, and delivers almost no torque.
-  - **Stationary envelope depends on the power source**, and the two regimes must not be conflated:
-    - **USB 5V (1 A port budget)**: coil current MUST stay under **$\le 1\text{ A}$** total, i.e. `voltage_limit` $\le 0.4\text{ V}$–$0.5\text{ V}$ stationary. Sustained motion above ~20 rad/s output is not feasible.
-    - **External 5V battery**: `voltage_limit` $\le 0.8\text{ V}$–$1.0\text{ V}$ stationary ($\approx 1.6\text{ A}$–$2.0\text{ A}$, safely below OCP) for breakaway torque and stiction.
-    - **Only while the rotor is turning** may the voltage rise toward the full 5.0 V rail, because back-EMF opposes it: $V_{ceiling} \approx 1.0 + |\omega_{rotor}| / 450$ (450 rad/s per volt = 4300 RPM/V), clamped at 5.0 V. That formula exhausts the rail at about 85 rad/s output; any velocity above that needs more than 5 V, not more current.
-  - The closed-loop velocity ceiling is to be characterized in the **external-battery** regime (`openspec/changes/characterize-closed-loop-ceiling`). Results from a USB-powered run are not comparable — the port's 1 A budget saturates long before the motor does.
+  - Internal winding resistance is low ($\approx 0.50\,\Omega\text{--}0.60\,\Omega$ phase); stationary current is roughly $I = V/R$.
+- **Drive limits**: This document does not impose a stationary voltage/current envelope. Voltage and current limits are set at runtime by the firmware/operator (e.g. the `V<volts>` console command); the only hard bounds are the supply rail and the DRV8311's own protection. The closed-loop velocity ceiling is to be characterized empirically on the intended supply (`openspec/changes/characterize-closed-loop-ceiling`).
 
 ---
 

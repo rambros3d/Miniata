@@ -52,11 +52,14 @@ class RttChannel:
         if not acID.startswith(b"SEGGER RTT"):
             raise ValueError(f"Invalid RTT magic: {acID}")
 
-        self.up0_desc_addr = cb_addr + 24
+        # Up descriptors precede down descriptors in the control block.
+        self.up_desc_addrs = [cb_addr + 24 + 24 * i for i in range(self.max_up)]
         self.dn0_desc_addr = cb_addr + 24 + 24 * self.max_up
 
-    def read_up(self):
-        desc = bytes(self.target.read_memory_block8(self.up0_desc_addr, 24))
+    def read_up(self, index=0):
+        if index >= len(self.up_desc_addrs):
+            return b""
+        desc = bytes(self.target.read_memory_block8(self.up_desc_addrs[index], 24))
         _, pBuf, size, wr, rd, _ = struct.unpack('<IIIIII', desc)
         if wr == rd:
             return b""
@@ -66,7 +69,7 @@ class RttChannel:
             data = bytes(self.target.read_memory_block8(pBuf + rd, size - rd)) + \
                    bytes(self.target.read_memory_block8(pBuf, wr))
         # Update rd offset
-        self.target.write32(self.up0_desc_addr + 16, wr)
+        self.target.write32(self.up_desc_addrs[index] + 16, wr)
         return data
 
     def write_down(self, data: bytes):
@@ -118,31 +121,36 @@ def main():
 
     rtt = RttChannel(target, cb_addr)
 
+    def print_up():
+        """Drain every up-channel; up0=telemetry, up1=command replies."""
+        for idx in range(rtt.max_up):
+            data = rtt.read_up(idx)
+            if data:
+                prefix = f"[up{idx}] " if rtt.max_up > 1 else ""
+                sys.stdout.write(prefix + data.decode('utf-8', errors='replace'))
+                sys.stdout.flush()
+
     # If single command mode
     if args.cmd:
-        # Drain any backlog from Up buffer first
-        _ = rtt.read_up()
+        # Drain any backlog from Up buffers first
+        print_up()
         cmd_bytes = (args.cmd.strip() + "\n").encode('utf-8')
         rtt.write_down(cmd_bytes)
         print(f"Sent: {args.cmd}")
         # Monitor for 2.5 seconds
         end_time = time.time() + 2.5
         while time.time() < end_time:
-            data = rtt.read_up()
-            if data:
-                sys.stdout.write(data.decode('utf-8', errors='replace'))
-                sys.stdout.flush()
+            print_up()
             time.sleep(0.05)
         session.close()
         return
 
-    print(f"RTT Console connected at 0x{cb_addr:08X}. Press Ctrl+C or Ctrl+D to exit.\n")
+    print(f"RTT Console connected at 0x{cb_addr:08X} "
+          f"({rtt.max_up} up / {rtt.max_down} down channels). "
+          "Press Ctrl+C or Ctrl+D to exit.\n")
 
     # Flush current buffer
-    initial = rtt.read_up()
-    if initial:
-        sys.stdout.write(initial.decode('utf-8', errors='replace'))
-        sys.stdout.flush()
+    print_up()
 
     # Setup stdin for non-blocking single-character read
     old_settings = termios.tcgetattr(sys.stdin)
@@ -159,10 +167,7 @@ def main():
                 rtt.write_down(char.encode('utf-8'))
 
             # Check target RTT output
-            data = rtt.read_up()
-            if data:
-                sys.stdout.write(data.decode('utf-8', errors='replace'))
-                sys.stdout.flush()
+            print_up()
 
     except KeyboardInterrupt:
         pass

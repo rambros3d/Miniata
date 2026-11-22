@@ -154,9 +154,12 @@ Miniata uses custom 3D-printable mechanical housings and fixtures located in [me
 
 ## Firmware & Control System
 
-Firmware source files and build configurations are provided in:
-- [firmware-barefoc/](firmware-barefoc/): Primary BareFOC Rust implementation (async Embassy runtime, BareFOC FOC engine, register-based multibus control table, dual MT6701 SSI encoders, DRV8311 driver).
-- [firmware-simplefoc/](firmware-simplefoc/): Legacy SimpleFOC C++ implementation (PlatformIO, SimpleFOC commutation loop).
+The canonical firmware for Miniata is hosted and maintained upstream in the BareFOC repository:
+- **Canonical Upstream Firmware**: [`bareFOC/examples/miniata_stm32h5`](https://github.com/simplefoc/bareFOC/tree/master/examples/miniata_stm32h5)
+- Local Firmware Pointer: [firmware-barefoc/](firmware-barefoc/README.md)
+- Legacy SimpleFOC C++ Reference: [firmware-simplefoc/](firmware-simplefoc/)
+
+The `Miniata` repository is focused strictly on mechanical CAD models, PCB designs, schematics, fabrication files, and factory test scripts.
 
 ### Cascaded Control Pipeline
 
