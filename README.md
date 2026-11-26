@@ -1,12 +1,22 @@
 # Miniata - BLDC Servo Actuator with Dual Absolute Encoders
 
-![Miniata 3D Perspective](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/3d-pers.png)
+![Project Cover](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/project-cover.jpg)
+
+![Miniata Perspective](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/miniata-perspective.jpg)
+
+![PCB Top View](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/pcb-thumb.jpg)
 
 Miniata is an open-source brushless DC (BLDC) servo actuator designed for robotic joints, pan-tilt mechanisms, and miniature actuators.
 
 Built around an STM32H503KBU6 (Arm Cortex-M33, up to 250 MHz) and a Texas Instruments DRV8311H 3-phase gate driver, Miniata implements Field-Oriented Control (FOC) using a motor-shaft magnetic encoder for commutation and an output-shaft magnetic encoder for direct load position tracking, compensating for gearbox backlash.
 
 ---
+
+![Motor Sweep](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/motor-sweep.gif)
+
+![Miniata Hand](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/miniata-hand.jpg)
+
+![Miniata Hand Scale](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/miniata-hand-scale.jpg)
 
 ## Key Features
 
@@ -24,6 +34,8 @@ Built around an STM32H503KBU6 (Arm Cortex-M33, up to 250 MHz) and a Texas Instru
 - **Form Factor**: Circular PCB (28 mm diameter) designed for integration inside a 3D-printed servo housing.
 
 ---
+
+![PCB Annotated](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/pcb-annotate.jpg)
 
 ## Hardware Specifications
 
@@ -87,6 +99,12 @@ flowchart TD
     OutputShaft --> Enc2
 ```
 
+![PCB Top View](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/pcb-thumb.jpg)
+
+![PCB Close-up](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/pcb-closeup.jpg)
+
+![PCB Bottom](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/pcb-bottom.jpg)
+
 ### Pinout and Peripheral Assignment
 
 #### 1. Motor Driver (DRV8311H in 3x PWM Mode)
@@ -134,15 +152,22 @@ flowchart TD
 | `LED_R` | PC14 | GPIO Output | Red Status Indicator (Active High) |
 | `LED_B` | PB8 | GPIO Output | Blue Status Indicator (Active High) |
 
+
 ---
 
 ## Mechanical Assembly
+
+![Miniata 3D Perspective](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/3d-pers.png)
 
 ![Mechanical Assembly](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/3d-assembly.png)
 
 ![Mechanical Side View](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/3d-side.png)
 
 ![Mechanical Bottom View](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/3d-bottom.png)
+
+### Encoder & Magnet Assembly
+
+![Sensor Magnet](https://raw.githubusercontent.com/rambros3d/Miniata/main/oshwlab/assets/sensor-magnet.jpg)
 
 Miniata uses custom 3D-printable mechanical housings and fixtures located in [mechanical/](https://github.com/rambros3d/Miniata/tree/main/mechanical).
 

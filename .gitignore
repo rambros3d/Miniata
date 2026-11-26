@@ -1,6 +1,5 @@
 .*/
 !.github/
-!firmware-barefoc/.cargo/
 
 test-*/
 

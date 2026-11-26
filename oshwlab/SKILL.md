@@ -133,6 +133,7 @@ When applying this skill to any target repository, follow this execution sequenc
    - Place all referenced images (photos, CAD captures) into `oshwlab/assets/`.
    - Diagrams remain inline as native Mermaid code blocks within `README.md`.
    - Ensure all image links in the markdown use absolute raw GitHub URLs (`https://raw.githubusercontent.com/<owner>/<repo>/main/oshwlab/assets/<filename>`) so they resolve properly both in GitHub and on EasyEDA / OSHWLab.
+    - Distribute photos inline within the sections they relate to rather than grouping them in a single block: place annotated PCB photos above Hardware Specifications, other PCB photos above Hardware Architecture & Pinout, and test/operation captures (e.g. motor sweep) above Key Features.
 
 ---
 
